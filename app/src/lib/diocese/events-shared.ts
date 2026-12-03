@@ -93,10 +93,26 @@ export interface AdminResponse {
   invite_id: string | null
   first_name: string
   last_name: string
-  email: string
+  /** NULL = zapísané ručne bez e-mailu */
+  email: string | null
   answers: Record<string, string>
+  /** web = odoslal sám, admin = zapísal sekretariát (076) */
+  source: 'web' | 'admin'
   created_at: string
   updated_at: string
+}
+
+/** Prihláška zapísaná ručne v admine (napr. telefonicky). */
+export interface AdminResponseInput {
+  /** existujúci pozvaný; null = nový človek (pribudne medzi pozvaných) */
+  invite_id: string | null
+  first_name: string
+  last_name: string
+  email: string | null
+  group_name: string | null
+  answers: Record<string, string>
+  /** poslať potvrdenie s osobným odkazom (len ak je e-mail) */
+  send_confirmation: boolean
 }
 
 export interface EventAdminData {

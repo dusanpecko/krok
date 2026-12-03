@@ -4,13 +4,13 @@ import { Fragment, useEffect, useMemo, useState, useTransition } from 'react'
 import QRCode from 'qrcode'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { ArrowDown, ArrowLeft, ArrowUp, Check, Copy, Download, Eye, Loader2, Mail, Pencil, Plus, QrCode, Save, Send, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, Check, Copy, Download, Eye, Loader2, Mail, Pencil, Phone, Plus, QrCode, Save, Send, Trash2, X } from 'lucide-react'
 import {
-  adminAddInvites, adminDeleteEvent, adminDeleteInvite, adminDeleteResponse, adminExportResponses, adminSaveEvent, adminSendInvites, adminSetPublicLink, adminUpdateInvite,
+  adminAddInvites, adminDeleteEvent, adminDeleteInvite, adminDeleteResponse, adminExportResponses, adminSaveEvent, adminSaveResponse, adminSendInvites, adminSetPublicLink, adminUpdateInvite,
 } from '@/app/admin/web-dieceza/podujatia/actions'
 import {
   EVENT_STATUS_LABEL, QUESTION_TYPE_LABEL, visibleQuestions,
-  type AdminInvite, type EventAdminData, type EventInput, type EventQuestion, type EventStatus, type InviteInput, type QuestionType,
+  type AdminInvite, type AdminResponse, type AdminResponseInput, type EventAdminData, type EventInput, type EventQuestion, type EventStatus, type InviteInput, type QuestionType,
 } from '@/lib/diocese/events-shared'
 import { btnIcon, btnIconDanger, btnPrimary, btnSecondary, cardCls, checkboxCls, Field, inputCls, Notice, SectionTitle } from '@/components/admin/projects/ui'
 import { STATUS_CLS } from './EventsList'
@@ -161,6 +161,8 @@ type Act = <T>(fn: () => Promise<({ success: true } & T) | { success: false; err
 function ResponsesTab({ data, pending, act }: { data: EventAdminData; pending: boolean; act: Act }) {
   const { event, invites, responses } = data
   const [open, setOpen] = useState<string | null>(null)
+  /** ručný zápis: responseId null = nová prihláška */
+  const [manual, setManual] = useState<{ responseId: string | null; input: AdminResponseInput } | null>(null)
   const groupOf = new Map(invites.map((i) => [i.id, i.group_name]))
   const choiceQs = event.questions.filter((q) => q.type === 'choice')
 
@@ -174,8 +176,39 @@ function ResponsesTab({ data, pending, act }: { data: EventAdminData; pending: b
   })
   const textCounts = event.questions.filter((q) => q.type !== 'choice').map((q) => ({ q, n: responses.filter((r) => r.answers[q.id]).length }))
 
+  const editResponse = (r: AdminResponse) =>
+    setManual({ responseId: r.id, input: { invite_id: r.invite_id, first_name: r.first_name, last_name: r.last_name, email: r.email, group_name: null, answers: { ...r.answers }, send_confirmation: false } })
+
   return (
     <div className="space-y-6">
+      {manual ? (
+        <ManualResponseForm
+          key={manual.responseId ?? 'new'}
+          data={data}
+          responseId={manual.responseId}
+          initial={manual.input}
+          pending={pending}
+          onCancel={() => setManual(null)}
+          onSave={(input) =>
+            act(
+              () => adminSaveResponse(event.id, manual.responseId, input),
+              (r: { emailed: boolean }) => `Prihláška uložená${r.emailed ? ', potvrdenie odoslané na e-mail' : ''}.`,
+              () => setManual(null)
+            )
+          }
+        />
+      ) : (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setManual({ responseId: null, input: { invite_id: null, first_name: '', last_name: '', email: '', group_name: '', answers: {}, send_confirmation: false } })}
+            className={btnPrimary}
+          >
+            <Phone size={16} /> Zapísať prihlášku ručne
+          </button>
+        </div>
+      )}
+
       {(totals.length > 0 || textCounts.length > 0) && (
         <div className={cardCls}>
           <SectionTitle title="Súhrn" />
@@ -227,15 +260,30 @@ function ResponsesTab({ data, pending, act }: { data: EventAdminData; pending: b
                   <Fragment key={r.id}>
                     <tr className="hover:bg-gray-50 cursor-pointer" onClick={() => setOpen(open === r.id ? null : r.id)}>
                       <td className="px-5 py-3">
-                        <p className="font-bold text-gray-900">{r.last_name} {r.first_name}</p>
-                        <p className="text-xs text-gray-400">{r.email}</p>
+                        <p className="font-bold text-gray-900">
+                          {r.last_name} {r.first_name}
+                          {r.source === 'admin' && <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] font-bold uppercase">ručne</span>}
+                        </p>
+                        <p className="text-xs text-gray-400">{r.email || 'bez e-mailu'}</p>
                       </td>
                       <td className="px-3 py-3 text-gray-500">{(r.invite_id && groupOf.get(r.invite_id)) || ''}</td>
                       {choiceQs.map((q) => (
                         <td key={q.id} className="px-3 py-3 font-bold">{visible.some((v) => v.id === q.id) ? r.answers[q.id] ?? '–' : ''}</td>
                       ))}
                       <td className="px-3 py-3 text-gray-500 whitespace-nowrap">{fmt(r.updated_at)}</td>
-                      <td className="px-3 py-3 text-right">
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            editResponse(r)
+                            window.scrollTo({ top: 0, behavior: 'smooth' })
+                          }}
+                          className={btnIcon}
+                          title="Upraviť odpoveď"
+                        >
+                          <Pencil size={15} />
+                        </button>
                         <button
                           type="button"
                           disabled={pending}
@@ -272,6 +320,139 @@ function ResponsesTab({ data, pending, act }: { data: EventAdminData; pending: b
         )}
       </div>
     </div>
+  )
+}
+
+// ------------------------------------------------------------ ručný zápis prihlášky (telefonát)
+
+function ManualResponseForm({
+  data, responseId, initial, pending, onSave, onCancel,
+}: { data: EventAdminData; responseId: string | null; initial: AdminResponseInput; pending: boolean; onSave: (i: AdminResponseInput) => void; onCancel: () => void }) {
+  const { event, invites, responses } = data
+  const [f, setF] = useState<AdminResponseInput>(initial)
+  const [search, setSearch] = useState('')
+  const answered = useMemo(() => new Set(responses.map((r) => r.invite_id).filter(Boolean) as string[]), [responses])
+  const picked = f.invite_id ? invites.find((i) => i.id === f.invite_id) ?? null : null
+  const matches = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return []
+    return invites
+      .filter((i) => !answered.has(i.id))
+      .filter((i) => [i.first_name, i.last_name, i.email, i.group_name].filter(Boolean).join(' ').toLowerCase().includes(q))
+      .slice(0, 8)
+  }, [search, invites, answered])
+  const visible = visibleQuestions(event.questions, f.answers)
+  const setA = (id: string, v: string) => setF((x) => ({ ...x, answers: { ...x.answers, [id]: v } }))
+  const hasEmail = !!f.email?.trim()
+
+  const pick = (i: AdminInvite) => {
+    setF((x) => ({ ...x, invite_id: i.id, first_name: i.first_name ?? '', last_name: i.last_name, email: i.email ?? '' }))
+    setSearch('')
+  }
+
+  return (
+    <form
+      className={`${cardCls} space-y-5 border-blue-200`}
+      onSubmit={(e) => {
+        e.preventDefault()
+        onSave({ ...f, answers: Object.fromEntries(visible.map((q) => [q.id, f.answers[q.id] ?? ''])) })
+      }}
+    >
+      <SectionTitle
+        title={responseId ? 'Upraviť prihlášku' : 'Zapísať prihlášku ručne'}
+        description="Napr. keď niekto zavolá. E-mail nie je povinný a povinné otázky sa nevynucujú. Nový človek pribudne medzi pozvaných."
+      />
+
+      {!responseId && (
+        <div className="space-y-2">
+          {picked ? (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl bg-blue-50 px-4 py-2 text-sm">
+              <span>
+                Pozvaný: <strong>{fullName(picked)}</strong>
+                {picked.group_name && <span className="text-gray-500"> · {picked.group_name}</span>}
+              </span>
+              <button type="button" onClick={() => setF((x) => ({ ...x, invite_id: null }))} className="text-xs font-bold text-blue-700 hover:underline cursor-pointer">
+                Zrušiť výber (nový človek)
+              </button>
+            </div>
+          ) : (
+            <Field label="Je medzi pozvanými?" hint="Napíšte meno – vyberte zo zoznamu tých, čo ešte neodpovedali. Inak vyplňte údaje nižšie ako nový človek.">
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Hľadať v pozvaných…" className={inputCls} />
+            </Field>
+          )}
+          {matches.length > 0 && (
+            <ul className="rounded-xl border border-gray-100 divide-y divide-gray-100">
+              {matches.map((i) => (
+                <li key={i.id}>
+                  <button type="button" onClick={() => pick(i)} className="w-full text-left px-4 py-2 text-sm hover:bg-gray-50 cursor-pointer">
+                    <strong>{i.last_name} {i.first_name}</strong>
+                    <span className="text-gray-400"> · {i.email || 'bez e-mailu'}{i.group_name ? ` · ${i.group_name}` : ''}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <Field label="Meno">
+          <input value={f.first_name} onChange={(e) => setF({ ...f, first_name: e.target.value })} className={inputCls} />
+        </Field>
+        <Field label="Priezvisko *">
+          <input value={f.last_name} onChange={(e) => setF({ ...f, last_name: e.target.value })} className={inputCls} />
+        </Field>
+        <Field label="E-mail (nepovinné)">
+          <input type="email" value={f.email ?? ''} onChange={(e) => setF({ ...f, email: e.target.value })} className={inputCls} />
+        </Field>
+        {!responseId && !picked && (
+          <Field label="Skupina">
+            <input value={f.group_name ?? ''} onChange={(e) => setF({ ...f, group_name: e.target.value })} placeholder="napr. Telefonicky" className={inputCls} />
+          </Field>
+        )}
+      </div>
+
+      {visible.length > 0 && (
+        <div className="grid sm:grid-cols-2 gap-4">
+          {visible.map((q) => (
+            <Field key={q.id} label={`${q.label.replace(/:\s*$/, '')}${q.required ? ' *' : ''}`} hint={q.help ?? undefined}>
+              {q.type === 'choice' ? (
+                <div className="flex flex-wrap gap-2">
+                  {q.options.map((o) => (
+                    <button
+                      key={o}
+                      type="button"
+                      onClick={() => setA(q.id, f.answers[q.id] === o ? '' : o)}
+                      className={`px-3 py-1.5 rounded-lg text-sm font-bold border cursor-pointer ${f.answers[q.id] === o ? 'bg-blue-600 border-blue-600 text-white' : 'border-gray-200 text-gray-700 hover:bg-gray-50'}`}
+                    >
+                      {o}
+                    </button>
+                  ))}
+                </div>
+              ) : q.type === 'textarea' ? (
+                <textarea rows={3} value={f.answers[q.id] ?? ''} onChange={(e) => setA(q.id, e.target.value)} className={inputCls} />
+              ) : (
+                <input value={f.answers[q.id] ?? ''} onChange={(e) => setA(q.id, e.target.value)} className={inputCls} />
+              )}
+            </Field>
+          ))}
+        </div>
+      )}
+
+      <label className={`flex items-center gap-2 text-sm ${hasEmail ? 'text-gray-700' : 'text-gray-300'}`}>
+        <input type="checkbox" disabled={!hasEmail} checked={hasEmail && f.send_confirmation} onChange={(e) => setF({ ...f, send_confirmation: e.target.checked })} className={checkboxCls} />
+        Poslať potvrdenie na e-mail (s odkazom, cez ktorý si prihlášku môže sám upraviť)
+      </label>
+
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" disabled={pending || !f.last_name.trim()} className={btnPrimary}>
+          {pending ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />} Uložiť prihlášku
+        </button>
+        <button type="button" onClick={onCancel} className={btnSecondary}>
+          Zrušiť
+        </button>
+      </div>
+    </form>
   )
 }
 

@@ -4,8 +4,8 @@ import { revalidatePath } from 'next/cache'
 import { requirePermission } from '@/lib/auth'
 import { dioceseDb } from '@/lib/diocese/public'
 import {
-  addInvites, deleteEvent, deleteInvite, deleteResponse, exportResponsesXlsx, listEventsAdmin, loadEventAdmin, sendInvites, setPublicLink, updateInvite, writeEvent,
-  type EventInput, type InviteInput,
+  addInvites, deleteEvent, deleteInvite, deleteResponse, exportResponsesXlsx, listEventsAdmin, loadEventAdmin, saveResponseAdmin, sendInvites, setPublicLink, updateInvite, writeEvent,
+  type AdminResponseInput, type EventInput, type InviteInput,
 } from '@/lib/diocese/events'
 
 /** Podujatia webu diecézy (066) – prihlášky na pozvánku. */
@@ -50,6 +50,11 @@ export async function adminDeleteInvite(eventId: string, inviteId: string) {
 
 export async function adminSendInvites(eventId: string, inviteIds: string[]) {
   return run(() => sendInvites(dioceseDb(), eventId, inviteIds), eventId)
+}
+
+/** Prihláška zapísaná sekretariátom (napr. telefonicky); responseId = úprava existujúcej. */
+export async function adminSaveResponse(eventId: string, responseId: string | null, input: AdminResponseInput) {
+  return run(() => saveResponseAdmin(dioceseDb(), eventId, responseId, input), eventId)
 }
 
 export async function adminDeleteResponse(eventId: string, responseId: string) {

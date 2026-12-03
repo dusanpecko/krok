@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import * as ExcelJS from 'exceljs'
 import { generateSlug } from '@/lib/slug'
 import { sendTemplateEmail } from '@/lib/email/send'
-import { visibleQuestions, type AdminEventSummary, type EventAdminData, type EventInput, type EventQuestion, type EventStatus, type InviteInput, type PublicEvent, type QuestionType } from './events-shared'
+import { visibleQuestions, type AdminEventSummary, type AdminResponseInput, type EventAdminData, type EventInput, type EventQuestion, type EventStatus, type InviteInput, type PublicEvent, type QuestionType } from './events-shared'
 
 export * from './events-shared'
 
@@ -19,7 +19,7 @@ type Result<T = object> = ({ success: true } & T) | { success: false; error: str
 
 const EVENT_COLUMNS = 'id, slug, title, event_when, intro, thanks_text, closes_at, status, questions, public_token, created_at'
 const INVITE_COLUMNS = 'id, token, salutation, first_name, last_name, email, group_name, note, sent_at, send_count, opened_at, source'
-const RESPONSE_COLUMNS = 'id, invite_id, first_name, last_name, email, answers, created_at, updated_at'
+const RESPONSE_COLUMNS = 'id, invite_id, first_name, last_name, email, answers, source, created_at, updated_at'
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 const clean = (s: string | null | undefined) => {
@@ -89,7 +89,7 @@ export async function loadEventAdmin(db: SupabaseClient, id: string): Promise<Ev
   return {
     event: { ...e, questions: (e.questions ?? []) as EventQuestion[], status: e.status as EventStatus, public_url: e.public_token ? rsvpUrl(e.slug, e.public_token) : null },
     invites: (inv ?? []).map((i) => ({ ...i, source: i.source as 'invite' | 'public', url: rsvpUrl(e.slug, i.token) })),
-    responses: (resp ?? []).map((r) => ({ ...r, answers: toAnswers(r.answers) })),
+    responses: (resp ?? []).map((r) => ({ ...r, source: r.source as 'web' | 'admin', answers: toAnswers(r.answers) })),
   }
 }
 
@@ -200,6 +200,104 @@ export async function sendInvites(db: SupabaseClient, eventId: string, inviteIds
     )
   }
   return { success: true, sent, failed, withoutEmail: list.length - withEmail.length }
+}
+
+/** Odpovede len na zobrazené otázky; required = či vyžadovať povinné (web áno, sekretariát nie). */
+function cleanAnswers(questions: EventQuestion[], input: unknown, required: boolean): Result<{ answers: Record<string, string>; visible: EventQuestion[] }> {
+  const raw = toAnswers(input)
+  const visible = visibleQuestions(questions, raw)
+  const answers: Record<string, string> = {}
+  for (const q of visible) {
+    const v = (raw[q.id] ?? '').trim().slice(0, 2000)
+    if (q.type === 'choice' && v && !q.options.includes(v)) return { success: false, error: `Neplatná odpoveď: ${q.label}` }
+    if (required && q.required && !v) return { success: false, error: `Vyplňte povinnú otázku: ${q.label}` }
+    if (v) answers[q.id] = v
+  }
+  return { success: true, answers, visible }
+}
+
+/** Potvrdenie prihlášky (event_confirmation) s osobným odkazom na úpravu. */
+async function sendConfirmation(
+  event: { slug: string; title: string; event_when: string | null },
+  token: string,
+  p: { first_name: string; last_name: string; email: string },
+  visible: EventQuestion[],
+  answers: Record<string, string>
+) {
+  const answersHtml = `<ul>${visible
+    .filter((q) => answers[q.id])
+    .map((q) => `<li><strong>${escapeHtml(q.label.replace(/:\s*$/, ''))}:</strong> ${escapeHtml(answers[q.id]).replace(/\n/g, '<br>')}</li>`)
+    .join('')}</ul>`
+  const mail = await sendTemplateEmail({
+    templateKey: 'event_confirmation',
+    to: p.email,
+    toName: `${p.first_name} ${p.last_name}`.trim(),
+    variables: { first_name: p.first_name, last_name: p.last_name, event_title: event.title, event_when: event.event_when ?? '', rsvp_url: rsvpUrl(event.slug, token), answers_html: answersHtml },
+  })
+  return mail.success
+}
+
+/**
+ * Prihláška zapísaná sekretariátom (napr. telefonicky) – e-mail nie je povinný, povinné otázky sa nevynucujú.
+ * Nový človek pribudne medzi pozvaných (má osobný odkaz, ktorý sa dá skopírovať alebo poslať).
+ * responseId = úprava existujúcej odpovede (aj tej, ktorú poslal človek sám).
+ */
+export async function saveResponseAdmin(
+  db: SupabaseClient,
+  eventId: string,
+  responseId: string | null,
+  input: AdminResponseInput
+): Promise<Result<{ id: string; emailed: boolean }>> {
+  const { data: e } = await db.from('diocese_rsvp_events').select('id, slug, title, event_when, questions').eq('id', eventId).maybeSingle()
+  if (!e) return { success: false, error: 'Podujatie sa nenašlo.' }
+  const first = (input.first_name ?? '').trim()
+  const last = (input.last_name ?? '').trim()
+  if (!last) return { success: false, error: 'Zadajte priezvisko.' }
+  const email = clean(input.email)?.toLowerCase() ?? null
+  if (email && !EMAIL_RE.test(email)) return { success: false, error: `Neplatný e-mail: ${email}` }
+  const ans = cleanAnswers((e.questions ?? []) as EventQuestion[], input.answers, false)
+  if (!ans.success) return ans
+
+  // ku ktorému pozvanému odpoveď patrí
+  let inviteId: string | null = null
+  let prevId: string | null = null
+  if (responseId) {
+    const { data: r } = await db.from('diocese_rsvp_responses').select('id, invite_id').eq('id', responseId).eq('event_id', eventId).maybeSingle()
+    if (!r) return { success: false, error: 'Odpoveď sa nenašla.' }
+    prevId = r.id
+    inviteId = r.invite_id
+  } else if (input.invite_id) {
+    const { data: inv } = await db.from('diocese_rsvp_invites').select('id').eq('id', input.invite_id).eq('event_id', eventId).maybeSingle()
+    if (!inv) return { success: false, error: 'Pozvaný sa nenašiel.' }
+    inviteId = inv.id
+  } else if (email) {
+    const { data: same } = await db.from('diocese_rsvp_invites').select('id').eq('event_id', eventId).eq('email', email).limit(1).maybeSingle()
+    inviteId = same?.id ?? null
+  }
+  if (!inviteId) {
+    const { data: created, error } = await db
+      .from('diocese_rsvp_invites')
+      .insert({ event_id: eventId, token: newToken(), first_name: first || null, last_name: last, email, group_name: clean(input.group_name), source: 'invite' })
+      .select('id')
+      .single()
+    if (error || !created) return { success: false, error: 'Pridanie pozvaného zlyhalo.' }
+    inviteId = created.id
+  }
+  const { data: invite } = await db.from('diocese_rsvp_invites').select('id, token, email').eq('id', inviteId!).maybeSingle()
+  if (invite && email && !invite.email) await db.from('diocese_rsvp_invites').update({ email }).eq('id', invite.id)
+
+  if (!prevId && inviteId) {
+    const { data: existing } = await db.from('diocese_rsvp_responses').select('id').eq('invite_id', inviteId).maybeSingle()
+    prevId = existing?.id ?? null
+  }
+  const row = { event_id: eventId, invite_id: inviteId, first_name: first, last_name: last, email, answers: ans.answers, source: 'admin', updated_at: new Date().toISOString() }
+  const { data: saved, error } = prevId
+    ? await db.from('diocese_rsvp_responses').update(row).eq('id', prevId).select('id').single()
+    : await db.from('diocese_rsvp_responses').insert(row).select('id').single()
+  if (error || !saved) return { success: false, error: 'Uloženie prihlášky zlyhalo.' }
+
+  const emailed = !!(input.send_confirmation && email && invite) && (await sendConfirmation(e, invite!.token, { first_name: first, last_name: last, email: email! }, ans.visible, ans.answers))
+  return { success: true, id: saved.id, emailed }
 }
 
 export async function deleteResponse(db: SupabaseClient, responseId: string): Promise<Result> {
@@ -322,7 +420,7 @@ export async function getRsvp(db: SupabaseClient, slug: string, token: string | 
     mode: 'invite',
     event,
     invite: { first_name: inv.first_name ?? '', last_name: inv.last_name, email: inv.email ?? '' },
-    response: r ? { first_name: r.first_name, last_name: r.last_name, email: r.email, answers: toAnswers(r.answers), updated_at: r.updated_at } : null,
+    response: r ? { first_name: r.first_name, last_name: r.last_name, email: r.email ?? inv.email ?? '', answers: toAnswers(r.answers), updated_at: r.updated_at } : null,
   }
 }
 
@@ -384,15 +482,9 @@ export async function submitRsvp(db: SupabaseClient, slug: string, token: string
   if (!first || !last) return { success: false, error: 'Vyplňte meno a priezvisko. / Please fill in your name.' }
   if (!EMAIL_RE.test(email)) return { success: false, error: 'Zadajte platný e-mail. / Please enter a valid e-mail.' }
 
-  const raw = toAnswers(input.answers)
-  const visible = visibleQuestions(event.questions, raw)
-  const answers: Record<string, string> = {}
-  for (const q of visible) {
-    const v = (raw[q.id] ?? '').trim().slice(0, 2000)
-    if (q.type === 'choice' && v && !q.options.includes(v)) return { success: false, error: `Neplatná odpoveď: ${q.label}` }
-    if (q.required && !v) return { success: false, error: `Vyplňte povinnú otázku: ${q.label}` }
-    if (v) answers[q.id] = v
-  }
+  const ans = cleanAnswers(event.questions, input.answers, true)
+  if (!ans.success) return ans
+  const { answers, visible } = ans
 
   let invite = found.invite
   if (!invite) {
@@ -402,21 +494,12 @@ export async function submitRsvp(db: SupabaseClient, slug: string, token: string
   }
 
   const { data: prev } = await db.from('diocese_rsvp_responses').select('id').eq('invite_id', invite.id).maybeSingle()
-  const row = { event_id: event.id, invite_id: invite.id, first_name: first, last_name: last, email, answers, updated_at: new Date().toISOString() }
+  const row = { event_id: event.id, invite_id: invite.id, first_name: first, last_name: last, email, answers, source: 'web', updated_at: new Date().toISOString() }
   const { error } = prev
     ? await db.from('diocese_rsvp_responses').update(row).eq('id', prev.id)
     : await db.from('diocese_rsvp_responses').insert(row)
   if (error) return { success: false, error: 'Prihlášku sa nepodarilo uložiť, skúste to znova. / Saving failed, please try again.' }
 
-  const answersHtml = `<ul>${visible
-    .filter((q) => answers[q.id])
-    .map((q) => `<li><strong>${escapeHtml(q.label.replace(/:\s*$/, ''))}:</strong> ${escapeHtml(answers[q.id]).replace(/\n/g, '<br>')}</li>`)
-    .join('')}</ul>`
-  const mail = await sendTemplateEmail({
-    templateKey: 'event_confirmation',
-    to: email,
-    toName: `${first} ${last}`,
-    variables: { first_name: first, last_name: last, event_title: event.title, event_when: event.event_when ?? '', rsvp_url: rsvpUrl(event.slug, invite.token), answers_html: answersHtml },
-  })
-  return { success: true, updated: !!prev, emailed: mail.success, token: invite.token }
+  const emailed = await sendConfirmation(event, invite.token, { first_name: first, last_name: last, email }, visible, answers)
+  return { success: true, updated: !!prev, emailed, token: invite.token }
 }

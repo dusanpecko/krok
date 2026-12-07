@@ -1,0 +1,14 @@
+services:
+  krok-backup:
+    build: .
+    image: krok-backup:latest
+    container_name: krok-backup
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      # cieľový zdieľaný priečinok na NAS (vytvor ho v DSM: Ovládací panel → Zdieľaný priečinok)
+      - /volume1/backup/krok:/backup
+      # súkromný SSH kľúč (deploy key) na čítanie GitHub repozitára
+      - ./secrets:/secrets:ro
+      # skript zo zdieľaného priečinka – úprava sa prejaví bez nového zostavenia
+      - ./backup.sh:/usr/local/bin/backup.sh:ro

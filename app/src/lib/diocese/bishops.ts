@@ -66,6 +66,13 @@ export const BISHOP_BENO: Bishop = {
     '24. apríla 2021 prijal biskupskú konsekráciu',
     '10. novembra 2026 pápežom Levom XIV. menovaný za žilinského diecézneho biskupa',
   ],
+  coatOfArms: '/dcza/beno-erb.jpg',
+  coatOfArmsText: [
+    'Základom erbu je štvrtený štít. V prvom a štvrtom modrom poli sa nachádza erb Žilinskej diecézy, na ktorej čele stojí Mons. P. Beňo. Dvojitý kríž má pôvod v erbe Nitrianskej diecézy. Odčlenením časti jej územia vznikla v roku 2008 Žilinská diecéza a jej patrónmi sa stali sv. Cyril a Metod. Jedným z ich atribútov je aj dvojitý kríž. Ten tiež odkazuje na historický erb mesta Žilina, ktoré je sídelným mestom diecézneho biskupa. Božie oko v trojuholníku, v pravom hornom rohu štítu, symbolizuje zasvätenie katedrály v Žiline Najsvätejšej Trojici. Mušľa v ľavom hornom rohu pochádza z erbu pápeža Benedikta XVI., ako pripomienka toho, že tento pápež zriadil Žilinskú diecézu. Modrá farba štítu pripomína Preblahoslavenú Pannu Máriu, ktorej je v Žilinskej diecéze preukazovaná veľká úcta, čoho dôkazom sú aj viaceré mariánske pútnické miesta.',
+    'V červených poliach sú umiestnené osobné symboly, ktoré si Mons. P. Beňo zvolil už v hodnosti nitrianskeho pomocného biskupa. V druhom poli je to orlia hlava, ktorá pochádza z erbu Diecéznej svätyne Nitrianskeho biskupstva na Skalke pri Trenčíne, kde nositeľ erbu pôsobil pred menovaním za biskupa a vyjadruje jeho úctu k sv. Andrejovi-Svoradovi a Beňadikovi. Orol je zároveň symbolom sv. Jána Evanjelistu, na ktorého biblický citát odkazuje aj biskupské motto. Kľúč v treťom poli je symbolom sv. Petra Apoštola, krstného patróna nositeľa erbu. Červená farba pripomína mučenícku smrť sv. Petra a sv. Benedikta.',
+    'Latinský kríž a zelený klobúk s dvanástimi zelenými strapcami náleží podľa pravidiel cirkevnej heraldiky biskupovi. Pod štítom je umiestnené krédo biskupa – SPOZNALI SME BOŽIU LÁSKU (COGNOVIMUS CARITATEM DEI) – odvodené z prvého listu sv. Apoštola Jána: „A my, čo sme uverili, spoznali sme lásku, akú má Boh k nám.“ (1Jn 4, 16).',
+    'Autor heraldického návrhu a kresby erbu: doc. PhDr. Ing. Miroslav Glejtek, PhD., heraldický konzultor Konferencie biskupov Slovenska.',
+  ],
 }
 
 export const BISHOP_GALIS: Bishop = {

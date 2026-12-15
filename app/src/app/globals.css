@@ -676,6 +676,7 @@ body {
 .dcza-prose > * + * { margin-top: 1rem; }
 .dcza-prose h2 { font-size: 1.6rem; font-weight: 300; letter-spacing: -0.01em; margin-top: 2.2rem; }
 .dcza-prose h3 { font-size: 1.25rem; font-weight: 700; margin-top: 1.8rem; }
+.dcza-prose h2[id], .dcza-prose h3[id] { scroll-margin-top: 8rem; } /* pod sticky hlavičkou */
 .dcza-prose h4, .dcza-prose h5 { font-size: 1.05rem; font-weight: 800; margin-top: 1.4rem; }
 .dcza-prose a { color: var(--color-blue); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--color-blue) 35%, transparent); }
 .dcza-prose a:hover { text-decoration-color: var(--color-blue); }

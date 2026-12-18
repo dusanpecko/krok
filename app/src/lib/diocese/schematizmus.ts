@@ -145,7 +145,8 @@ export async function getPublicClergy(slug: string): Promise<PublicClergyProfile
     .select(`${PUBLIC_COLUMNS}, origin, diaconate_date, diaconate_place, ordination_date, ordination_place`)
     .in('category', PUBLIC_CATEGORIES)
     .in('status', PUBLIC_STATUSES)
-    .or(`slug.eq.${slug},schematizmus_slug.eq.${slug}`)
+    // bez slugu odkazuje zoznam na id (slugOf) – UUID hľadáme aj podľa id
+    .or(`slug.eq.${slug},schematizmus_slug.eq.${slug}${/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slug) ? `,id.eq.${slug}` : ''}`)
     .limit(1)
     .maybeSingle()
   if (!data) return null

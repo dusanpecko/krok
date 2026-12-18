@@ -113,9 +113,11 @@ interface ProjectFormProps {
   initial?: ProjectAdminDetail
   parishes: ParishOption[]
   donations?: ProjectDonationsData
+  /** Predpona odkazu na verejnú výzvu (na dcza.sk plná adresa mojkrok.sk) */
+  webBase?: string
 }
 
-export default function ProjectForm({ initial, parishes, donations }: ProjectFormProps) {
+export default function ProjectForm({ initial, parishes, donations, webBase = '' }: ProjectFormProps) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const [tab, setTab] = useState<TabKey>('basic')
@@ -296,9 +298,9 @@ export default function ProjectForm({ initial, parishes, donations }: ProjectFor
                 <>
                   <span>/vyzvy/{form.slug}</span>
                   {form.visible_on_web && (
-                    <Link href={`/vyzvy/${form.slug}`} target="_blank" className="inline-flex items-center gap-1 text-blue-600 hover:underline">
+                    <a href={`${webBase}/vyzvy/${form.slug}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-600 hover:underline">
                       <ExternalLink size={11} /> otvoriť na webe
-                    </Link>
+                    </a>
                   )}
                 </>
               ) : (

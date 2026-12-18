@@ -33,6 +33,11 @@ export async function parishSupportHref(slug: string): Promise<string> {
   return (await getSite()) === 'dcza' ? `${siteBaseUrl('mojkrok')}${path}` : path
 }
 
+/** Predpona pre odkazy na stránky, ktoré sú len na mojkrok.sk (napr. /vyzvy): na dcza.sk plná adresa, inak ''. */
+export async function mojkrokHrefBase(): Promise<string> {
+  return (await getSite()) === 'dcza' ? siteBaseUrl('mojkrok') : ''
+}
+
 /** Ikona prehliadača podľa domény – pre spoločné stránky (admin, prihlásenie, moja farnosť). */
 export async function siteIconsMetadata(): Promise<Metadata> {
   return { icons: siteIcons(await getSite()) }

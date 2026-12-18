@@ -16,7 +16,7 @@ const STATUS_BADGE: Record<string, string> = {
   draft: 'bg-yellow-100 text-yellow-700',
 }
 
-export default function ProjectTable({ projects }: { projects: ProjectListItem[] }) {
+export default function ProjectTable({ projects, webBase = '' }: { projects: ProjectListItem[]; webBase?: string }) {
   const router = useRouter()
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -170,9 +170,9 @@ export default function ProjectTable({ projects }: { projects: ProjectListItem[]
                   <td className="px-6 py-5 text-right">
                     <div className="flex items-center justify-end gap-1">
                       {p.visible_on_web && (
-                        <Link href={`/vyzvy/${p.slug}`} target="_blank" title="Zobraziť na webe" className="p-2 text-gray-400 hover:text-emerald-600 hover:bg-white rounded-lg transition-all border border-transparent hover:border-emerald-100">
+                        <a href={`${webBase}/vyzvy/${p.slug}`} target="_blank" rel="noopener noreferrer" title="Zobraziť na webe" className="p-2 text-gray-400 hover:text-emerald-600 hover:bg-white rounded-lg transition-all border border-transparent hover:border-emerald-100">
                           <ExternalLink size={16} />
-                        </Link>
+                        </a>
                       )}
                       <Link href={`/admin/projekty/${p.id}`} title="Upraviť" className="p-2 text-gray-400 hover:text-blue-600 hover:bg-white rounded-lg transition-all border border-transparent hover:border-blue-100">
                         <Edit2 size={16} />

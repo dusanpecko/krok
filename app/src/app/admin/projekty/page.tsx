@@ -2,11 +2,12 @@ import Link from 'next/link'
 import { Plus, Megaphone } from 'lucide-react'
 import { getProjectsForAdmin } from './actions'
 import ProjectTable from '@/components/admin/projects/ProjectTable'
+import { mojkrokHrefBase } from '@/lib/site-server'
 
 export const dynamic = 'force-dynamic'
 
 export default async function ProjectsAdminPage() {
-  const projects = await getProjectsForAdmin()
+  const [projects, webBase] = await Promise.all([getProjectsForAdmin(), mojkrokHrefBase()])
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto animate-in fade-in duration-500">
@@ -29,7 +30,7 @@ export default async function ProjectsAdminPage() {
         </Link>
       </div>
 
-      <ProjectTable projects={projects} />
+      <ProjectTable projects={projects} webBase={webBase} />
     </div>
   )
 }

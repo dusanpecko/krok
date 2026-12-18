@@ -148,6 +148,15 @@ const SECTIONS: Record<string, { title: string; description?: string; fields: Fi
       ],
     },
     {
+      title: 'Biskupská vysviacka',
+      fields: [
+        { key: 'episcopal_ordination_date', label: 'Dátum', type: 'date' },
+        { key: 'episcopal_ordination_place', label: 'Miesto' },
+        { key: 'episcopal_ordination_ordainer_id', label: 'Hlavný svätiteľ', type: 'select', options: (l) => l.ordainers.map((o) => ({ value: o.id, label: o.name })) },
+        { key: 'episcopal_coconsecrators', label: 'Spolusvätitelia' },
+      ],
+    },
+    {
       title: 'Žilinská diecéza a úmrtie',
       fields: [
         { key: 'in_diocese_from', label: 'V ŽD od', type: 'date' },

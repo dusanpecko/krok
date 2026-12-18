@@ -160,7 +160,8 @@ export const CLERGY_EDIT_FIELDS = [
   'birth_date', 'birth_place', 'nationality', 'citizenship', 'permanent_address', 'baptism_date', 'baptism_place',
   'confirmation_date', 'confirmation_place', 'education_secondary', 'education_university', 'theology_from', 'theology_to',
   'theology_place', 'postgraduate', 'education_other', 'languages', 'diaconate_date', 'diaconate_place', 'diaconate_ordainer_id',
-  'ordination_date', 'ordination_place', 'ordination_ordainer_id', 'in_diocese_from', 'in_diocese_to', 'death_date', 'death_place',
+  'ordination_date', 'ordination_place', 'ordination_ordainer_id', 'episcopal_ordination_date', 'episcopal_ordination_place',
+  'episcopal_ordination_ordainer_id', 'episcopal_coconsecrators', 'in_diocese_from', 'in_diocese_to', 'death_date', 'death_place',
   'work_email', 'private_email', 'phones', 'note',
 ] as const
 export type ClergyEditField = (typeof CLERGY_EDIT_FIELDS)[number]

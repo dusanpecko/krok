@@ -171,7 +171,7 @@ export async function getClergy(id: string): Promise<ClergyDetail | null> {
 
 // ------------------------------------------------------------ úpravy osoby
 
-const DATE_FIELDS = new Set(['birth_date', 'baptism_date', 'confirmation_date', 'diaconate_date', 'ordination_date', 'in_diocese_from', 'in_diocese_to', 'death_date'])
+const DATE_FIELDS = new Set(['birth_date', 'baptism_date', 'confirmation_date', 'diaconate_date', 'ordination_date', 'episcopal_ordination_date', 'in_diocese_from', 'in_diocese_to', 'death_date'])
 const INT_FIELDS = new Set(['seminary_entry_year', 'seminary_year_offset', 'theology_from', 'theology_to'])
 const ARRAY_FIELDS = new Set(['ecclesiastical_titles', 'languages', 'phones'])
 

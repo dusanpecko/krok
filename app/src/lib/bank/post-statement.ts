@@ -54,6 +54,17 @@ export function parsePostStatementText(text: string): PostStatement {
     rows.push({ ecp: m[2], name: name || m[3].trim(), address, amount: num(m[4]) })
   }
 
+  // Tvar, ako ho vracia pdf.js (unpdf): „PAVLÍKOVÁ VERONA90206116541. Čadca, SNP 58, 30 4,00“
+  //   MENO  EČP (10 číslic) hneď za ním por.č. s bodkou, adresa, suma
+  if (rows.length === 0) {
+    const NAME = String.raw`\p{Lu}[\p{Lu}\s.,'\-]*?`
+    const next2 = String.raw`(?=\s+${NAME}\s*\d{10}\d{1,4}\.\s|\s+Za |\s+Počet|\s+Por\.|\s+Slovensk|\s+\d+\s*\/\s*\d+\s|\s*$)`
+    const re2 = new RegExp(String.raw`(?:^|\s)(${NAME})\s*(\d{10})\d{1,4}\.\s+(.*?)\s*(\d{1,6},\d{2})` + next2, 'gu')
+    for (const m of flat.matchAll(re2)) {
+      rows.push({ ecp: m[2], name: m[1].trim(), address: m[3].trim().replace(/,\s*$/, ''), amount: num(m[4]) })
+    }
+  }
+
   const pick = (r: RegExp) => {
     const m = flat.match(r)
     return m ? Math.abs(num(m[1])) : null
@@ -62,7 +73,8 @@ export function parsePostStatementText(text: string): PostStatement {
 
   return {
     rows,
-    total: pick(/Celková suma úhrad\s*:?\s*(-?\d[\d\s]*,\d{2})/),
+    // pdf.js dáva „Počet platieb : 6 31,00Celková suma úhrad:“ – číslo pred popisom
+    total: pick(/Celková suma úhrad\s*:?\s*(-?\d[\d\s]*,\d{2})/) ?? pick(/(\d+,\d{2})\s*Celková suma úhrad/),
     fee: pick(/Suma odmeny k zníženiu\s*:?\s*(-?\d[\d\s]*,\d{2})/),
     net: pick(/k úhrade\)\s*:?\s*(-?\d[\d\s]*,\d{2})/),
     period: periodMatch ? periodMatch[1].replace(/\s+/g, ' ').trim() : null,

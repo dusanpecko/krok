@@ -18,7 +18,7 @@ export default function ServedDates({ slug, year, initial }: { slug: string; yea
       }
     })
   return (
-    <details className="mt-6 rounded-2xl bg-white border border-blue/10 p-6" open={initial.some(Boolean)}>
+    <details className="mt-6 rounded-2xl bg-white border border-blue/10 p-6" open>
       <summary className="font-extrabold cursor-pointer">
         Dátumy odslúžených svätých omší <span className="font-normal text-mute">({dates.filter(Boolean).length} z {dates.length})</span>
       </summary>

@@ -48,15 +48,18 @@ export async function listClergyForms(clergyId: string, viewerId: string): Promi
   return list.filter((x) => officeSees(x.form, viewerId)).sort((a, b) => b.form.year - a.form.year)
 }
 
-/** List na tlač: kňaz svoj vlastný, úrad (register alebo tlačivá) ktorýkoľvek. */
+/** List na tlač: kňaz svoj vlastný (aj so zapísanými dátumami omší), úrad ktorýkoľvek, ale bez dátumov. */
 export async function getPrintableForm(user: Pick<User, 'id'>, recipientId: string) {
   const mine = (await listMyForms(user)).some((x) => x.recipient.id === recipientId)
   const [item] = await joined({ id: recipientId })
   if (!item) return null
-  if (mine) return item
+  if (mine) {
+    const { data } = await serviceDb().from('clergy_form_dates').select('position, served_on').eq('recipient_id', recipientId)
+    return { ...item, served: new Map((data ?? []).map((d) => [d.position as number, d.served_on as string])) }
+  }
   const access = await getUserAccess(user.id)
   const office = access.isAdmin || access.permissions.includes('manage_clergy_forms') || access.permissions.includes('view_clergy')
-  return office && officeSees(item.form, user.id) ? item : null
+  return office && officeSees(item.form, user.id) ? { ...item, served: new Map<number, string>() } : null
 }
 
 export const documentHash = (d: FormDocument) =>

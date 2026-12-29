@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import type { SupabaseClient, User } from '@supabase/supabase-js'
 import { serviceDb } from '@/lib/parishes/access'
+import { getUserAccess } from '@/lib/auth'
 import { ZONE_STATUSES } from '@/lib/clergy-zone/access'
 import { formHref, type ClergyForm, type FormDocument, type Purpose, type Recipient } from './types'
 
@@ -30,6 +31,33 @@ export async function listMyForms(user: Pick<User, 'id'>): Promise<MyForm[]> {
 }
 
 export const getMyForm = async (user: Pick<User, 'id'>, slug: string) => (await listMyForms(user)).find((x) => x.form.slug === slug) ?? null
+
+const joined = async (filter: { id: string } | { or: string }): Promise<(MyForm & { hash: string | null })[]> => {
+  const q = serviceDb().from('clergy_form_recipients').select(`${RECIPIENT_COLS}, document_hash, clergy_forms!inner(${FORM_COLS})`)
+  const { data, error } = await ('id' in filter ? q.eq('id', filter.id) : q.or(filter.or))
+  if (error) console.error('[tlaciva] načítanie:', error.message)
+  return ((data ?? []) as unknown as (Recipient & { document_hash: string | null; clergy_forms: ClergyForm })[]).map(({ clergy_forms: form, document_hash: hash, ...recipient }) => ({ form, recipient, hash }))
+}
+/** Úrad: v náhľade len určení administrátori. */
+const officeSees = (form: ClergyForm, userId: string) => form.status !== 'preview' || form.preview_users.includes(userId)
+
+/** Listy v karte kňaza (register) vrátane skúšobného listu jeho účtu. Volajúci overil view_clergy. */
+export async function listClergyForms(clergyId: string, viewerId: string): Promise<MyForm[]> {
+  const { data: c } = await serviceDb().from('clergy').select('auth_user_id').eq('id', clergyId).maybeSingle()
+  const list = await joined({ or: `clergy_id.eq.${clergyId}${c?.auth_user_id ? `,test_user.eq.${c.auth_user_id}` : ''}` })
+  return list.filter((x) => officeSees(x.form, viewerId)).sort((a, b) => b.form.year - a.form.year)
+}
+
+/** List na tlač: kňaz svoj vlastný, úrad (register alebo tlačivá) ktorýkoľvek. */
+export async function getPrintableForm(user: Pick<User, 'id'>, recipientId: string) {
+  const mine = (await listMyForms(user)).some((x) => x.recipient.id === recipientId)
+  const [item] = await joined({ id: recipientId })
+  if (!item) return null
+  if (mine) return item
+  const access = await getUserAccess(user.id)
+  const office = access.isAdmin || access.permissions.includes('manage_clergy_forms') || access.permissions.includes('view_clergy')
+  return office && officeSees(item.form, user.id) ? item : null
+}
 
 export const documentHash = (d: FormDocument) =>
   createHash('sha256').update(JSON.stringify([d.title, d.ref_no, d.letter_date, d.addressee, d.letter, d.signed_by, d.pledge])).digest('hex')

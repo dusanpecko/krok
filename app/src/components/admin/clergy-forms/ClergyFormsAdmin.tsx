@@ -3,10 +3,10 @@
 import { useMemo, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { FileCheck2, FileSpreadsheet, Mail, Plus, Rocket, Save, Trash2 } from 'lucide-react'
+import { FileCheck2, FileSpreadsheet, Mail, Plus, Printer, Rocket, Save, Trash2 } from 'lucide-react'
 import { btnPrimary, btnSecondary, cardCls, checkboxCls, Field, inputCls, Notice } from '@/components/admin/projects/ui'
-import { formHref, formatDateTime, formatDay } from '@/lib/clergy-forms/types'
-import { addRecipient, exportFormXlsx, openForm, removeRecipient, saveForm, sendFormEmails, setPaper, type FormsOverview, type RecipientRow } from '@/app/admin/tlaciva/actions'
+import { formHref, formatDateTime, formatDay, printHref } from '@/lib/clergy-forms/types'
+import { addRecipient, createNextForm, exportFormXlsx, openForm, removeRecipient, saveForm, sendFormEmails, setPaper, type FormsOverview, type RecipientRow } from '@/app/admin/tlaciva/actions'
 
 type Filter = 'waiting' | 'confirmed' | 'all'
 type Msg = { kind: 'success' | 'error' | 'info'; text: string } | null
@@ -16,7 +16,7 @@ const FILTERS: [Filter, string][] = [['waiting', 'Čakáme'], ['confirmed', 'Pot
 const smallBtn = 'px-3 py-1.5 rounded-lg text-xs font-bold border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-50 cursor-pointer'
 
 export default function ClergyFormsAdmin({ data }: { data: FormsOverview }) {
-  const { form, forms, rows } = data
+  const { form, forms, rows, prepared } = data
   const router = useRouter()
   const [filter, setFilter] = useState<Filter>('all')
   const [variant, setVariant] = useState('')
@@ -25,7 +25,11 @@ export default function ClergyFormsAdmin({ data }: { data: FormsOverview }) {
   const [deadline, setDeadline] = useState(form.deadline)
   const [closed, setClosed] = useState(form.status === 'closed')
   const [askFulfilment, setAskFulfilment] = useState(form.ask_fulfilment)
-  const [letters, setLetters] = useState(() => Object.fromEntries(Object.entries(form.variants).map(([k, v]) => [k, { letter: v.letter, pledge: v.pledge }])))
+  const [title, setTitle] = useState(form.title)
+  const [letterDate, setLetterDate] = useState(form.letter_date)
+  const [signedBy, setSignedBy] = useState(form.signed_by)
+  const [variants, setVariants] = useState(() => Object.fromEntries(Object.entries(form.variants).map(([k, v]) => [k, { ref_no: v.ref_no, count: String(v.count), letter: v.letter, pledge: v.pledge }])))
+  const editVariant = (k: string, patch: Partial<(typeof variants)[string]>) => setVariants({ ...variants, [k]: { ...variants[k], ...patch } })
   const [newEmail, setNewEmail] = useState('')
   const [newVariant, setNewVariant] = useState(Object.keys(form.variants)[0])
   const [msg, setMsg] = useState<Msg>(null)
@@ -95,6 +99,14 @@ export default function ClergyFormsAdmin({ data }: { data: FormsOverview }) {
       </div>
 
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
+      {prepared && (
+        <Notice kind="info">
+          <p>Zoznam je prevzatý z minulého roka, funkcie a farnosti sú podľa registra. Doplňte číslo listu a skontrolujte dátum.</p>
+          {prepared.moved.length > 0 && <p className="mt-1">Zmenená skupina: {prepared.moved.join('; ')}.</p>}
+          {prepared.left.length > 0 && <p className="mt-1">Vynechaní, už nie sú v službe: {prepared.left.join('; ')}.</p>}
+          {prepared.missing.length > 0 && <p className="mt-1">Diecézni kňazi s funkciou vo farnosti, ktorí v zozname neboli (ak majú povinnosť, pridajte ich): {prepared.missing.join('; ')}.</p>}
+        </Notice>
+      )}
 
       {form.status === 'preview' && (
         <div className="rounded-2xl bg-amber-50 border border-amber-200 p-5 flex flex-wrap items-center justify-between gap-4">
@@ -170,6 +182,7 @@ export default function ClergyFormsAdmin({ data }: { data: FormsOverview }) {
                 {r.fulfilled_at && <span className="block font-bold text-green-700">✓ odslúžené · {formatDateTime(r.fulfilled_at)}</span>}
               </span>
               <span className="flex flex-wrap gap-2">
+                <a href={printHref(r.id)} target="_blank" rel="noopener" aria-label={`Vytlačiť list: ${r.full_name}`} title="Vytlačiť list" className={smallBtn}><Printer size={13} /></a>
                 {!r.confirmed_at && <button type="button" disabled={pending} className={smallBtn} onClick={() => run(() => setPaper(form.id, r.id, 'pledge', true), `Návratka zapísaná: ${r.full_name}.`)}>Prišla na papieri</button>}
                 {r.confirmed_via === 'paper' && !r.fulfilled_at && <button type="button" disabled={pending} className={smallBtn} onClick={() => window.confirm(`Zrušiť zapísanú návratku: ${r.full_name}?`) && run(() => setPaper(form.id, r.id, 'pledge', false), `Návratka zrušená: ${r.full_name}.`)}>Zrušiť návratku</button>}
                 {form.ask_fulfilment && r.confirmed_at && !r.fulfilled_at && <button type="button" disabled={pending} className={smallBtn} onClick={() => run(() => setPaper(form.id, r.id, 'fulfil', true), `Odslúženie zapísané: ${r.full_name}.`)}>Odslúžené (papier)</button>}
@@ -197,21 +210,38 @@ export default function ClergyFormsAdmin({ data }: { data: FormsOverview }) {
         <summary className="font-black text-gray-900 cursor-pointer">Znenie listu a nastavenie</summary>
         <div className="mt-4 space-y-6">
           <p className="text-sm text-gray-500">
-            {form.status === 'preview' ? 'Doplní sa automaticky: {{rok}}, {{pocet}} a {{termin}}. Meno kňaza, číslo, dátum a meno biskupa sú mimo textu.' : 'List je sprístupnený, jeho znenie sa už nedá zmeniť.'}
+            {form.status === 'preview' ? 'Doplní sa automaticky: {{rok}}, {{pocet}} a {{termin}}. Meno kňaza, číslo, dátum a podpis sa pridajú k textu samy.' : 'List je sprístupnený, jeho znenie sa už nedá zmeniť.'}
           </p>
+          <fieldset disabled={form.status !== 'preview'} className="grid md:grid-cols-[2fr_1fr_2fr] gap-4 disabled:opacity-60">
+            <Field label="Názov"><input aria-label="Názov" type="text" value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} /></Field>
+            <Field label="Dátum listu"><input aria-label="Dátum listu" type="date" value={letterDate} onChange={(e) => setLetterDate(e.target.value)} className={inputCls} /></Field>
+            <Field label="Podpis"><input aria-label="Podpis" type="text" value={signedBy} onChange={(e) => setSignedBy(e.target.value)} className={inputCls} /></Field>
+          </fieldset>
           {Object.entries(form.variants).map(([k, v]) => (
             <fieldset key={k} disabled={form.status !== 'preview'} className="space-y-3 disabled:opacity-60">
-              <legend className="font-bold text-gray-900">{v.label} · Prot. č. {v.ref_no} · {v.count} sv. omší</legend>
-              <Field label="List"><textarea rows={11} value={letters[k].letter} onChange={(e) => setLetters({ ...letters, [k]: { ...letters[k], letter: e.target.value } })} className={inputCls} /></Field>
-              <Field label="Znenie potvrdenia"><textarea rows={3} value={letters[k].pledge} onChange={(e) => setLetters({ ...letters, [k]: { ...letters[k], pledge: e.target.value } })} className={inputCls} /></Field>
+              <legend className="font-black text-gray-900 mb-2">{v.label}</legend>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <Field label="Prot. č."><input aria-label={`Prot. č. – ${v.label}`} type="text" value={variants[k].ref_no} onChange={(e) => editVariant(k, { ref_no: e.target.value })} placeholder={`napr. 726/${form.year - 1}-1`} className={inputCls} /></Field>
+                <Field label="Počet sv. omší"><input aria-label={`Počet sv. omší – ${v.label}`} type="number" min={1} max={366} value={variants[k].count} onChange={(e) => editVariant(k, { count: e.target.value })} className={inputCls} /></Field>
+              </div>
+              <Field label="List"><textarea aria-label={`List – ${v.label}`} rows={11} value={variants[k].letter} onChange={(e) => editVariant(k, { letter: e.target.value })} className={inputCls} /></Field>
+              <Field label="Znenie potvrdenia"><textarea aria-label={`Znenie potvrdenia – ${v.label}`} rows={3} value={variants[k].pledge} onChange={(e) => editVariant(k, { pledge: e.target.value })} className={inputCls} /></Field>
             </fieldset>
           ))}
           <div className="flex flex-wrap items-end gap-6">
-            <Field label="Termín"><input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} className={inputCls} /></Field>
+            <Field label="Termín"><input aria-label="Termín" type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} className={inputCls} /></Field>
             <label className="flex items-center gap-2 text-sm font-bold text-gray-700 py-3"><input type="checkbox" checked={askFulfilment} onChange={(e) => setAskFulfilment(e.target.checked)} className={checkboxCls} /> Žiadať aj potvrdenie, že omše boli odslúžené (koniec roka)</label>
             {form.status !== 'preview' && <label className="flex items-center gap-2 text-sm font-bold text-gray-700 py-3"><input type="checkbox" checked={closed} onChange={(e) => setClosed(e.target.checked)} className={checkboxCls} /> Uzavreté (kňazi už nemôžu potvrdzovať)</label>}
-            <button type="button" disabled={pending} className={btnSecondary} onClick={() => run(() => saveForm(form.id, { deadline, closed, askFulfilment, letters }), 'Nastavenie je uložené.')}><Save size={14} /> Uložiť</button>
+            <button type="button" disabled={pending} className={btnSecondary} onClick={() => run(() => saveForm(form.id, { deadline, closed, askFulfilment, title, letterDate, signedBy, variants }), 'Nastavenie je uložené.')}><Save size={14} /> Uložiť</button>
           </div>
+          {form.status !== 'preview' && forms[0].id === form.id && (
+            <div className="pt-6 border-t border-gray-100 flex flex-wrap items-center justify-between gap-4">
+              <p className="text-sm text-gray-500 max-w-xl">Ďalší rok prevezme texty, počty a zoznam kňazov, funkcie a farnosti sa doplnia podľa registra. Číslo listu zadáte nové. Kňazi ho neuvidia, kým ho nesprístupníte.</p>
+              <button type="button" disabled={pending} className={btnSecondary} onClick={() => run(() => createNextForm(form.id), (r) => { router.push(`/admin/tlaciva?id=${r.id}`); return null })}>
+                <Plus size={14} /> Pripraviť rok {form.year + 1}
+              </button>
+            </div>
+          )}
         </div>
       </details>
     </div>

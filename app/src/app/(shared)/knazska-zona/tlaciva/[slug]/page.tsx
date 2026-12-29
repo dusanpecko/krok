@@ -1,10 +1,10 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Printer } from 'lucide-react'
 import { requireZonePage } from '@/lib/clergy-zone/access'
 import { listCategories } from '@/lib/clergy-zone/docs'
 import { getMyForm } from '@/lib/clergy-forms/server'
-import { CONFIRM_MESSAGES, buildDocument, canFulfil, canPledge, formHref, formatDateTime, formatDay, fulfilStatement } from '@/lib/clergy-forms/types'
+import { CONFIRM_MESSAGES, buildDocument, canFulfil, canPledge, formHref, formatDateTime, formatDay, fulfilStatement, printHref } from '@/lib/clergy-forms/types'
 import ZoneShell, { NoZoneAccess } from '@/components/clergy-zone/ZoneShell'
 import ConfirmButton from '@/components/clergy-forms/ConfirmButton'
 import ServedDates from '@/components/clergy-forms/ServedDates'
@@ -29,9 +29,14 @@ export default async function ClergyFormPage({ params, searchParams }: { params:
 
   return (
     <ZoneShell access={{ name: access.name, canManage: access.canManage }} categories={categories} hideFormNotice>
-      <Link href="/knazska-zona/tlaciva" className="inline-flex items-center gap-1.5 text-sm font-extrabold text-blue hover:underline mb-6">
-        <ArrowLeft size={14} /> Listy na potvrdenie
-      </Link>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 text-sm font-extrabold text-blue">
+        <Link href="/knazska-zona/tlaciva" className="inline-flex items-center gap-1.5 hover:underline">
+          <ArrowLeft size={14} /> Listy na potvrdenie
+        </Link>
+        <a href={printHref(recipient.id)} target="_blank" rel="noopener" className="inline-flex items-center gap-1.5 hover:underline">
+          <Printer size={14} /> Vytlačiť list
+        </a>
+      </div>
       {form.status === 'preview' && (
         <p className="mb-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 p-4 text-sm">
           <b>Skúšobný režim.</b> List vidia len určení administrátori. Skúšobné potvrdenie sa po sprístupnení kňazom zmaže.

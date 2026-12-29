@@ -5,6 +5,8 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, Check, ExternalLink, Loader2, Pencil, Plus, Save, Star, Trash2, UserCog, X } from 'lucide-react'
 import CelebretTab from './CelebretTab'
+import LettersTab from './LettersTab'
+import type { MyForm } from '@/lib/clergy-forms/server'
 import type { ClergyCelebretData } from '@/app/admin/knazi/celebrety/actions'
 import { btnIcon, btnIconDanger, btnPrimary, btnSecondary, cardCls, checkboxCls, Field, inputCls, Notice, SectionTitle } from '@/components/admin/projects/ui'
 import {
@@ -168,7 +170,7 @@ const SECTIONS: Record<string, { title: string; description?: string; fields: Fi
   ],
 }
 
-type TabKey = 'basic' | 'contacts' | 'assignments' | 'personal' | 'ordination' | 'celebret' | 'log'
+type TabKey = 'basic' | 'contacts' | 'assignments' | 'personal' | 'ordination' | 'celebret' | 'letters' | 'log'
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'basic', label: 'Základné' },
   { key: 'assignments', label: 'Pôsobenie' },
@@ -176,12 +178,13 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'personal', label: 'Osobné a vzdelanie' },
   { key: 'ordination', label: 'Svätenia a ŽD' },
   { key: 'celebret', label: 'Celebret' },
+  { key: 'letters', label: 'Listy' },
   { key: 'log', label: 'História zmien' },
 ]
 
 const valueToInput = (v: unknown) => (Array.isArray(v) ? v.join(', ') : v == null ? '' : String(v))
 
-export default function ClergyDetailView({ detail, celebret, celebretBase }: { detail: ClergyDetail; celebret?: ClergyCelebretData | null; celebretBase?: string }) {
+export default function ClergyDetailView({ detail, celebret, celebretBase, letters }: { letters: MyForm[]; detail: ClergyDetail; celebret?: ClergyCelebretData | null; celebretBase?: string }) {
   const { person, assignments, lookups } = detail
   const [tab, setTab] = useState<TabKey>('basic')
   const [promoting, setPromoting] = useState(false)
@@ -223,7 +226,7 @@ export default function ClergyDetailView({ detail, celebret, celebretBase }: { d
       </div>
 
       <div className="flex gap-1 overflow-x-auto bg-white border border-gray-100 rounded-2xl p-1.5">
-        {TABS.filter((t) => t.key !== 'celebret' || celebret).map((t) => (
+        {TABS.filter((t) => (t.key !== 'celebret' || celebret) && (t.key !== 'letters' || letters.length > 0)).map((t) => (
           <button
             key={t.key}
             onClick={() => setTab(t.key)}
@@ -242,6 +245,8 @@ export default function ClergyDetailView({ detail, celebret, celebretBase }: { d
       {tab === 'assignments' && <AssignmentsTab detail={detail} />}
 
       {tab === 'celebret' && celebret && <CelebretTab clergyId={person.id} data={celebret} celebretBase={celebretBase ?? 'https://celebret.dcza.sk'} />}
+
+      {tab === 'letters' && <LettersTab letters={letters} />}
 
       {tab === 'log' && (
         <div className={cardCls}>

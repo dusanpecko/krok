@@ -22,7 +22,7 @@ export default function ServedDates({ slug, year, initial }: { slug: string; yea
       <summary className="font-extrabold cursor-pointer">
         Dátumy odslúžených svätých omší <span className="font-normal text-mute">({dates.filter(Boolean).length} z {dates.length})</span>
       </summary>
-      <p className="mt-2 text-sm text-mute">Nepovinné, len pre Vašu potrebu. Biskupskému úradu sa tento zoznam nezobrazuje.</p>
+      <p className="mt-2 text-sm text-mute">Nepovinné, len pre Vašu potrebu.</p>
       <ol className="mt-4 grid sm:grid-cols-2 gap-x-6 gap-y-2">
         {dates.map((d, i) => (
           <li key={i} className="flex items-center gap-3">

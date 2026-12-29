@@ -66,6 +66,8 @@ export interface Recipient {
 
 export const formHref = (slug: string) => `/knazska-zona/tlaciva/${slug}`
 
+export const printHref = (recipientId: string) => `/list-tlac?id=${recipientId}`
+
 export const fill = (text: string, form: ClergyForm, v: FormVariant) =>
   text.replaceAll('{{rok}}', String(form.year)).replaceAll('{{pocet}}', String(v.count)).replaceAll('{{termin}}', formatDay(form.deadline))
 

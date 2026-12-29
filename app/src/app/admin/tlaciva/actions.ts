@@ -10,7 +10,7 @@ import { sendTemplateEmail } from '@/lib/email/send'
 import { siteBaseUrl } from '@/lib/site-server'
 import { FORM_COLS, RECIPIENT_COLS, documentHash, writeFormLog } from '@/lib/clergy-forms/server'
 import { recipientVariables } from '@/lib/clergy-forms/confirm'
-import { buildDocument, formHref, formatDateTime, formatDay, type ClergyForm, type Purpose, type Recipient } from '@/lib/clergy-forms/types'
+import { buildDocument, formHref, formatDateTime, formatDay, todaySk, type ClergyForm, type Purpose, type Recipient } from '@/lib/clergy-forms/types'
 
 /** Tlačivá pre kňazov – prehľad potvrdení, papierové návratky, e-maily a export (biskupský úrad). */
 
@@ -48,6 +48,8 @@ export interface FormsOverview {
   form: ClergyForm
   forms: { id: string; title: string }[]
   rows: RecipientRow[]
+  /** čo sa zmenilo oproti minulému roku – kým je tlačivo v náhľade */
+  prepared: { left: string[]; moved: string[]; missing: string[] } | null
 }
 
 export async function getFormsOverview(id?: string): Promise<FormsOverview> {
@@ -58,7 +60,8 @@ export async function getFormsOverview(id?: string): Promise<FormsOverview> {
     fulfilled_at: r.fulfilled_at, fulfilled_via: r.fulfilled_via, fulfilled_email: r.fulfilled_email,
     test: !!r.test_user, email: r.clergy?.work_email ?? null, has_account: !!r.test_user || !!r.clergy?.auth_user_id,
   }))
-  return { form, forms: forms.map((f) => ({ id: f.id, title: f.title })), rows }
+  const { data: created } = form.status === 'preview' ? await db.from('clergy_form_log').select('detail').eq('form_id', form.id).eq('action', 'create').limit(1).maybeSingle() : { data: null }
+  return { form, forms: forms.map((f) => ({ id: f.id, title: f.title })), rows, prepared: (created?.detail as FormsOverview['prepared']) ?? null }
 }
 
 /** Papierová návratka: zapíše alebo zruší úrad. Potvrdenie kňaza cez Google sa zrušiť nedá. */
@@ -80,24 +83,101 @@ export async function setPaper(formId: string, recipientId: string, purpose: Pur
   return { success: true }
 }
 
+type Register = { clergy_id: string; full_name: string; last_name: string; salutation: string; role_text: string | null; parish_text: string | null; deanery_text: string | null; email: string; diocesan: boolean }
+
+/** Aktívni kňazi z registra s hlavným pôsobením vo farnosti – údaje, ktoré sa odpíšu do zoznamu. */
+async function loadRegister(db: SupabaseClient): Promise<Register[]> {
+  const [{ data: clergy, error }, { data: asg, error: asgError }] = await Promise.all([
+    db.from('clergy').select('id, first_name, last_name, title_before, title_after, salutation, work_email, religious_order_id').eq('category', 'priest').eq('status', 'active').limit(1000),
+    db.from('clergy_assignments').select('clergy_id, role, is_primary, parishes(name, deaneries(name))').eq('kind', 'parish').is('date_to', null).is('year_to', null).order('is_primary', { ascending: false }).limit(1000),
+  ])
+  if (error || asgError) throw new Error((error ?? asgError)!.message)
+  const main = new Map<string, { role: string; parish: { name: string; deaneries: { name: string } | null } | null }>()
+  for (const a of asg) if (!main.has(a.clergy_id)) main.set(a.clergy_id, { role: a.role, parish: a.parishes as never })
+  return clergy.map((c) => {
+    const m = main.get(c.id)
+    return {
+      clergy_id: c.id,
+      full_name: [c.title_before, c.first_name, c.last_name].filter(Boolean).join(' ') + (c.title_after ? `, ${c.title_after}` : ''),
+      last_name: c.last_name,
+      salutation: c.salutation ?? '',
+      role_text: m?.role ?? null,
+      parish_text: m?.parish?.name ?? null,
+      deanery_text: m?.parish?.deaneries?.name ?? null,
+      email: (c.work_email ?? '').toLowerCase(),
+      diocesan: !c.religious_order_id,
+    }
+  })
+}
+
+const recipientRow = (r: Register, form_id: string, variant: string) => ({
+  form_id, variant, clergy_id: r.clergy_id, full_name: r.full_name, last_name: r.last_name, salutation: r.salutation, role_text: r.role_text, parish_text: r.parish_text, deanery_text: r.deanery_text,
+})
+
+/** Skupina podľa funkcie vo farnosti; iné funkcie (rektor, výpomocný duchovný…) → null. */
+const variantOfRole = (role: string | null) => (/^(farár|farský administrátor)/i.test(role ?? '') ? 'farar' : /^(farský vikár|kaplán)/i.test(role ?? '') ? 'kaplan' : null)
+
 export async function addRecipient(formId: string, input: { email: string; variant: string }): Promise<Result<{ name: string }>> {
   const { user, db, form, name } = await requireForms(formId)
   const email = String(input.email ?? '').trim().toLowerCase()
   if (!form.variants[input.variant]) return { success: false, error: 'Vyberte skupinu.' }
-  const { data: c } = await db.from('clergy').select('id, first_name, last_name, title_before, title_after, salutation').eq('work_email', email).eq('category', 'priest').eq('status', 'active').maybeSingle()
-  if (!email || !c) return { success: false, error: 'Aktívneho kňaza s týmto pracovným e-mailom register nepozná.' }
-  const { data: asg } = await db.from('clergy_assignments').select('role, is_primary, parishes(name, deaneries(name))').eq('clergy_id', c.id).eq('kind', 'parish').is('date_to', null).is('year_to', null).order('is_primary', { ascending: false }).limit(1).maybeSingle()
-  const parish = asg?.parishes as unknown as { name: string; deaneries: { name: string } | null } | null
-  const full_name = [c.title_before, c.first_name, c.last_name].filter(Boolean).join(' ') + (c.title_after ? `, ${c.title_after}` : '')
-  const { data, error } = await db
-    .from('clergy_form_recipients')
-    .insert({ form_id: form.id, clergy_id: c.id, variant: input.variant, full_name, last_name: c.last_name, salutation: c.salutation ?? '', role_text: asg?.role ?? null, parish_text: parish?.name ?? null, deanery_text: parish?.deaneries?.name ?? null })
+  const r = email ? (await loadRegister(db)).find((x) => x.email === email) : null
+  if (!r) return { success: false, error: 'Aktívneho kňaza s týmto pracovným e-mailom register nepozná.' }
+  const { data, error } = await db.from('clergy_form_recipients').insert(recipientRow(r, form.id, input.variant)).select('id').single()
+  if (error) return { success: false, error: error.code === '23505' ? `${r.full_name} už v zozname je.` : 'Kňaza sa nepodarilo pridať.' }
+  await writeFormLog(db, { form_id: form.id, recipient_id: data.id, recipient_name: r.full_name, action: 'add', user_id: user.id, user_name: name, detail: { variant: input.variant } })
+  revalidatePath(PATH)
+  return { success: true, name: r.full_name }
+}
+
+/**
+ * Ďalší rok z najnovšieho tlačiva: texty a počty sa skopírujú, číslo listu treba zadať nové.
+ * Zoznam = minuloroční kňazi, ktorí sú stále v službe, s funkciou a farnosťou podľa registra
+ * (kaplán, ktorý sa stal farárom, prejde do skupiny farárov). Nových kňazov len ohlási – nie každý má povinnosť.
+ */
+export async function createNextForm(formId: string): Promise<Result<{ id: string }>> {
+  const { user, db, forms, form, name } = await requireForms(formId)
+  if (form.id !== forms[0].id || form.status === 'preview') return { success: false, error: 'Ďalší rok sa pripravuje z najnovšieho sprístupneného tlačiva.' }
+  const year = form.year + 1
+  const next = (t: string) => t.replaceAll(String(form.year), String(year))
+  const [old, register] = await Promise.all([loadRecipients(db, form.id), loadRegister(db)])
+  const byId = new Map(register.map((r) => [r.clergy_id, r]))
+  const preview_users = [...new Set([user.id, ...form.preview_users])]
+  const variants = Object.fromEntries(Object.entries(form.variants).map(([k, v]) => [k, { ...v, ref_no: '' }]))
+  const { data: created, error } = await db
+    .from('clergy_forms')
+    .insert({ slug: next(form.slug), kind: 'mass_intentions', year, title: next(form.title), letter_date: todaySk(), signed_by: form.signed_by, deadline: next(form.deadline), preview_users, variants })
     .select('id')
     .single()
-  if (error) return { success: false, error: error.code === '23505' ? `${full_name} už v zozname je.` : 'Kňaza sa nepodarilo pridať.' }
-  await writeFormLog(db, { form_id: form.id, recipient_id: data.id, recipient_name: full_name, action: 'add', user_id: user.id, user_name: name, detail: { variant: input.variant } })
+  if (error) return { success: false, error: error.code === '23505' ? `Rok ${year} už je pripravený.` : 'Ďalší rok sa nepodarilo pripraviť.' }
+
+  const left: string[] = []
+  const moved: string[] = []
+  const rows: object[] = old.flatMap((o) => {
+    if (!o.clergy_id) return []
+    const r = byId.get(o.clergy_id)
+    if (!r) {
+      left.push(o.full_name)
+      return []
+    }
+    const byRole = variantOfRole(r.role_text)
+    const variant = byRole && variants[byRole] ? byRole : o.variant
+    if (variant !== o.variant) moved.push(r.full_name)
+    return [recipientRow(r, created.id, variant)]
+  })
+  const listed = new Set(old.map((o) => o.clergy_id))
+  const missing = register.filter((r) => r.diocesan && variantOfRole(r.role_text) && !listed.has(r.clergy_id)).map((r) => r.full_name)
+  const keys = Object.keys(variants)
+  const tests = preview_users.map((test_user, i) => ({ form_id: created.id, test_user, variant: keys[i % keys.length], full_name: 'Skúšobný príjemca', last_name: 'Skúšobný', salutation: 'Vdp.', role_text: 'skúška', parish_text: 'Moja farnosť' }))
+  const results = [rows.length ? await db.from('clergy_form_recipients').insert(rows) : null, await db.from('clergy_form_recipients').insert(tests)]
+  if (results.some((x) => x?.error)) {
+    // bez zoznamu by ostal polovičný rok, ktorý sa nedá pripraviť znova
+    await db.from('clergy_forms').delete().eq('id', created.id)
+    return { success: false, error: 'Zoznam kňazov sa nepodarilo preniesť. Skúste to znova.' }
+  }
+  await writeFormLog(db, { form_id: created.id, action: 'create', user_id: user.id, user_name: name, detail: { from: form.slug, left, moved, missing } })
   revalidatePath(PATH)
-  return { success: true, name: full_name }
+  return { success: true, id: created.id }
 }
 
 export async function removeRecipient(formId: string, recipientId: string): Promise<Result> {
@@ -109,21 +189,40 @@ export async function removeRecipient(formId: string, recipientId: string): Prom
   return { success: true }
 }
 
-/** Texty listu sa dajú meniť len v náhľade – potom by kňazi potvrdzovali rôzne znenia. */
-export async function saveForm(formId: string, input: { deadline: string; closed: boolean; askFulfilment: boolean; letters: Record<string, { letter: string; pledge: string }> }): Promise<Result> {
+export interface FormSettings {
+  deadline: string
+  closed: boolean
+  askFulfilment: boolean
+  title: string
+  letterDate: string
+  signedBy: string
+  variants: Record<string, { ref_no: string; count: string; letter: string; pledge: string }>
+}
+
+const isDate = (d: unknown) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d))
+
+/** List (číslo, dátum, počty, texty) sa dá meniť len v náhľade – potom by kňazi potvrdzovali rôzne znenia. */
+export async function saveForm(formId: string, input: FormSettings): Promise<Result> {
   const { user, db, form, name } = await requireForms(formId)
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.deadline)) return { success: false, error: 'Zadajte termín.' }
+  if (!isDate(input.deadline)) return { success: false, error: 'Zadajte termín.' }
   const preview = form.status === 'preview'
-  const variants = structuredClone(form.variants)
-  if (preview)
+  const letter: Partial<ClergyForm> = {}
+  if (preview) {
+    const title = String(input.title ?? '').trim()
+    const signed_by = String(input.signedBy ?? '').trim()
+    if (!title || !signed_by || !isDate(input.letterDate)) return { success: false, error: 'Vyplňte názov, dátum listu a podpis.' }
+    const variants = structuredClone(form.variants)
     for (const [key, v] of Object.entries(variants)) {
-      const t = input.letters?.[key]
-      if (!t?.letter?.trim() || !t?.pledge?.trim()) return { success: false, error: 'List ani znenie potvrdenia nemôžu byť prázdne.' }
-      v.letter = t.letter.trim()
-      v.pledge = t.pledge.trim()
+      const t = input.variants?.[key]
+      const count = Number(t?.count)
+      if (!Number.isInteger(count) || count < 1 || count > 366) return { success: false, error: `${v.label}: zadajte počet svätých omší.` }
+      if (!t.letter?.trim() || !t.pledge?.trim()) return { success: false, error: 'List ani znenie potvrdenia nemôžu byť prázdne.' }
+      Object.assign(v, { count, ref_no: String(t.ref_no ?? '').trim(), letter: t.letter.trim(), pledge: t.pledge.trim() })
     }
+    Object.assign(letter, { title, signed_by, letter_date: input.letterDate, variants })
+  }
   const status = preview ? 'preview' : input.closed ? 'closed' : 'open'
-  const { data, error } = await db.from('clergy_forms').update({ deadline: input.deadline, status, ask_fulfilment: !!input.askFulfilment, variants }).eq('id', form.id).eq('status', form.status).select('id').maybeSingle()
+  const { data, error } = await db.from('clergy_forms').update({ deadline: input.deadline, status, ask_fulfilment: !!input.askFulfilment, ...letter }).eq('id', form.id).eq('status', form.status).select('id').maybeSingle()
   if (error || !data) return { success: false, error: 'Nastavenie sa nepodarilo uložiť. Obnovte stránku.' }
   await writeFormLog(db, { form_id: form.id, action: 'settings', user_id: user.id, user_name: name, detail: { deadline: input.deadline, status, ask_fulfilment: !!input.askFulfilment } })
   revalidatePath(PATH)
@@ -133,6 +232,7 @@ export async function saveForm(formId: string, input: { deadline: string; closed
 /** Sprístupní list kňazom a zmaže skúšobných príjemcov. E-maily sa neposielajú – na to je samostatné tlačidlo. */
 export async function openForm(formId: string): Promise<Result> {
   const { user, db, form, name } = await requireForms(formId)
+  if (Object.values(form.variants).some((v) => !v.ref_no)) return { success: false, error: 'Najprv doplňte číslo listu (Prot. č.) pre každú skupinu.' }
   if (!(await loadRecipients(db, form.id)).some((r) => r.clergy_id)) return { success: false, error: 'Zoznam kňazov je prázdny.' }
   const { data, error } = await db.from('clergy_forms').update({ status: 'open', opened_at: new Date().toISOString() }).eq('id', form.id).eq('status', 'preview').select('id').maybeSingle()
   if (error || !data) return { success: false, error: 'List sa nepodarilo sprístupniť. Obnovte stránku.' }

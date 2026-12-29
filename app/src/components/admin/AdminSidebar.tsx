@@ -20,7 +20,9 @@ import {
   Megaphone,
   Mail,
   BookUser,
-  Handshake, FolderLock, Building2, HandHeart, LifeBuoy, IdCard, ClipboardList } from 'lucide-react'
+  Handshake, FolderLock, Building2, HandHeart, LifeBuoy, IdCard, ClipboardList,
+  FileCheck2,
+} from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState, useSyncExternalStore } from 'react'
@@ -85,6 +87,7 @@ const mainLinks: NavLink[] = [
     ],
   },
   { href: '/admin/knazska-zona', label: 'Kňazská zóna', icon: FolderLock, permission: 'manage_clergy_docs' },
+  { href: '/admin/tlaciva', label: 'Tlačivá pre kňazov', icon: FileCheck2, permission: 'manage_clergy_forms' },
   { href: REPORTS_HREF, label: 'Ročný výkaz', icon: ClipboardList, permission: 'manage_annual_reports' },
   {
     href: '/admin/web-dieceza',

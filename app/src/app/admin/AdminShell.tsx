@@ -22,6 +22,7 @@ const routePermissionsMap: Record<string, string | string[]> = {
   '/admin/knazi': 'view_clergy',
   '/admin/knazska-zona': 'manage_clergy_docs',
   '/admin/rocny-vykaz': 'manage_annual_reports',
+  '/admin/tlaciva': 'manage_clergy_forms',
   '/admin/web-dieceza': DIOCESE_PERMISSIONS,
   ...Object.fromEntries(DIOCESE_NAV.map((n) => [n.href, n.permission])),
   '/admin/aktuality': 'manage_krok_web',

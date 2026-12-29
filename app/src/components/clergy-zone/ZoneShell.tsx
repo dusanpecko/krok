@@ -3,6 +3,7 @@ import { Archive, FolderOpen, IdCard, Lock, Search, Settings, UserRound } from '
 import type { ZoneAccess } from '@/lib/clergy-zone/access'
 import type { ZoneCategory } from '@/lib/clergy-zone/types'
 import ZoneLogout from './ZoneLogout'
+import { ZoneFormLink, ZoneFormNotice } from '@/components/clergy-forms/ZoneFormNotice'
 import { ZoneReportLink, ZoneReportNotice } from '@/components/annual-report/ZoneReportNotice'
 
 export type ZoneNavCategory = ZoneCategory & { current: number; archived: number }
@@ -14,6 +15,7 @@ export default function ZoneShell({
   activeSlug,
   query = '',
   hideReportNotice = false,
+  hideFormNotice = false,
   children,
 }: {
   /** len zobrazované údaje – nie celý ZoneAccess (Supabase klient v props padá v dev režime pri prenose do prehliadača) */
@@ -23,6 +25,8 @@ export default function ZoneShell({
   query?: string
   /** na samotnom dotazníku sa upozornenie na dotazník neopakuje */
   hideReportNotice?: boolean
+  /** na samotnom liste sa výzva na potvrdenie neopakuje */
+  hideFormNotice?: boolean
   children: React.ReactNode
 }) {
   return (
@@ -36,6 +40,7 @@ export default function ZoneShell({
             </p>
             <div className="flex flex-wrap items-center gap-4">
               <ZoneReportLink />
+              <ZoneFormLink />
               <Link href="/knazska-zona/moje-udaje" className="inline-flex items-center gap-1.5 font-bold text-blue hover:underline">
                 <UserRound size={14} /> Moje údaje
               </Link>
@@ -51,6 +56,7 @@ export default function ZoneShell({
             </div>
           </div>
           {!hideReportNotice && <ZoneReportNotice />}
+          {!hideFormNotice && <ZoneFormNotice />}
           <Link href="/knazska-zona" className="inline-block">
             <p className="text-xs font-black uppercase tracking-[0.2em] text-blue mb-2 inline-flex items-center gap-1.5">
               <Lock size={12} /> Žilinská diecéza · neverejné

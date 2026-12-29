@@ -8,8 +8,10 @@ import AdminSidebar from '@/components/admin/AdminSidebar'
 import Link from 'next/link'
 import { CircleHelp } from 'lucide-react'
 import { adminHelpSlug, helpHref } from '@/lib/help-links'
+import { DIOCESE_NAV, DIOCESE_PERMISSIONS, isDioceseOnly } from '@/lib/diocese/permissions'
 
-const routePermissionsMap: Record<string, string> = {
+/** Cesta → potrebné oprávnenie (pole = stačí jedno z nich). Platí najdlhšia zhoda. */
+const routePermissionsMap: Record<string, string | string[]> = {
   '/admin/darcovia': 'view_donors',
   '/admin/banka': 'view_bank',
   '/admin/import': 'import_bank',
@@ -19,15 +21,22 @@ const routePermissionsMap: Record<string, string> = {
   '/admin/farnosti': 'manage_parishes',
   '/admin/knazi': 'view_clergy',
   '/admin/knazska-zona': 'manage_clergy_docs',
-  '/admin/web-dieceza': 'manage_diocese_web',
+  '/admin/rocny-vykaz': 'manage_annual_reports',
+  '/admin/web-dieceza': DIOCESE_PERMISSIONS,
+  ...Object.fromEntries(DIOCESE_NAV.map((n) => [n.href, n.permission])),
+  '/admin/aktuality': 'manage_krok_web',
+  '/admin/podporene-projekty': 'manage_krok_web',
+  '/admin/na-stiahnutie': 'manage_krok_web',
+  '/admin/sponzori': 'manage_krok_web',
+  '/admin/platby': 'view_bank',
   '/admin/nastavenia/dekanaty': 'manage_config',
   '/admin/emaily': 'manage_config',
   '/admin/pomoc/sprava': 'manage_help',
 }
 
-export default function AdminShell({ children }: { children: React.ReactNode }) {
+export default function AdminShell({ children, dczaUrl }: { children: React.ReactNode; dczaUrl: string }) {
   const { session, sessionChecked } = useSupabase()
-  const { isAdmin, roles, hasPermission, loading: roleLoading } = useUserRole()
+  const { isAdmin, roles, permissions, hasPermission, loading: roleLoading } = useUserRole()
   const router = useRouter()
   const pathname = usePathname()
   const [sidebarOpen, setSidebarOpen] = useState(true)
@@ -50,16 +59,18 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
-  // Zistiť, či je pre aktuálnu cestu potrebné oprávnenie
-  const matchedRoute = Object.keys(routePermissionsMap).find(
-    route => pathname === route || pathname.startsWith(route + '/')
-  )
+  // Zistiť, či je pre aktuálnu cestu potrebné oprávnenie (najdlhšia zhoda: /admin/web-dieceza/aktuality pred /admin/web-dieceza)
+  const matchedRoute = Object.keys(routePermissionsMap)
+    .filter(route => pathname === route || pathname.startsWith(route + '/'))
+    .sort((a, b) => b.length - a.length)[0]
   const requiredPermission = matchedRoute ? routePermissionsMap[matchedRoute] : null
   const helpSlug = adminHelpSlug(pathname)
 
   // Prístup do administrácie vyžaduje buď rolu administrator, alebo aspoň jednu priradenú rolu
   const hasAccess = isAdmin || roles.length > 0
-  const isAuthorized = hasAccess && (!requiredPermission || hasPermission(requiredPermission))
+  const isAuthorized = hasAccess && (!requiredPermission || [requiredPermission].flat().some((p) => hasPermission(p)))
+  // diecézny používateľ (napr. Redaktor) má samostatnú administráciu webu diecézy
+  const dioceseMode = isDioceseOnly(isAdmin, permissions)
 
   // Prístup zamietnutý
   if (sessionChecked && session && !roleLoading && !isAuthorized) {
@@ -75,7 +86,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
           <p className="text-gray-500 mb-6">
             {hasAccess 
               ? 'Nemáte dostatočné oprávnenia na zobrazenie tejto sekcie.' 
-              : 'Nemáte oprávnenie na prístup do administrácie KROK.'}
+              : 'Nemáte oprávnenie na prístup do administrácie.'}
           </p>
           <button 
             onClick={() => router.replace(hasAccess ? '/admin' : '/')} 
@@ -112,6 +123,8 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
             isCollapsed={isMobile ? false : !sidebarOpen}
             onToggle={() => setSidebarOpen(!sidebarOpen)}
             isMobile={isMobile}
+            dioceseMode={dioceseMode}
+            dczaUrl={dczaUrl}
           />
         </div>
       )}

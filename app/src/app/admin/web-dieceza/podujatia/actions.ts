@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { requirePermission } from '@/lib/auth'
+import { DIOCESE_PERM } from '@/lib/diocese/permissions'
 import { dioceseDb } from '@/lib/diocese/public'
 import {
   addInvites, deleteEvent, deleteInvite, deleteResponse, exportResponsesXlsx, listEventsAdmin, loadEventAdmin, saveResponseAdmin, sendInvites, setPublicLink, updateInvite, writeEvent,
@@ -10,7 +11,7 @@ import {
 
 /** Podujatia webu diecézy (066) – prihlášky na pozvánku. */
 
-const PERM = 'manage_diocese_web'
+const PERM = DIOCESE_PERM.events
 type Result<T = object> = ({ success: true } & T) | { success: false; error: string }
 const fail = (err: unknown) => ({ success: false as const, error: err instanceof Error ? err.message : 'Neznáma chyba' })
 

@@ -2,7 +2,7 @@
 
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { revalidatePath } from 'next/cache'
-import { requireAdmin } from '@/lib/auth'
+import { requirePermission } from '@/lib/auth'
 import { uploadImage, deleteImage } from '@/lib/storage'
 
 const supabaseAdmin = createSupabaseClient(
@@ -69,7 +69,7 @@ async function cleanupRemovedFiles(
  * Zoznam všetkých položiek Na stiahnutie pre admin prostredie.
  */
 export async function getDownloads() {
-  await requireAdmin()
+  await requirePermission('manage_krok_web')
   const { data, error } = await supabaseAdmin
     .from('downloads')
     .select('*')
@@ -89,7 +89,7 @@ export async function getDownloads() {
  * Vytvorí alebo aktualizuje položku Na stiahnutie.
  */
 export async function upsertDownload(payload: DownloadPayload) {
-  await requireAdmin()
+  await requirePermission('manage_krok_web')
 
   const dbPayload = {
     category: payload.category,
@@ -137,7 +137,7 @@ export async function upsertDownload(payload: DownloadPayload) {
  * Vymaže položku Na stiahnutie vrátane súborov na B2.
  */
 export async function deleteDownload(id: string) {
-  await requireAdmin()
+  await requirePermission('manage_krok_web')
 
   const { data: existing } = await supabaseAdmin
     .from('downloads')
@@ -163,7 +163,7 @@ export async function deleteDownload(id: string) {
  * Server Action na nahrávanie súboru (PDF, DOCX, obrázok…) na Backblaze B2.
  */
 export async function uploadDownloadFile(formData: FormData) {
-  await requireAdmin()
+  await requirePermission('manage_krok_web')
   try {
     const file = formData.get('file') as File
     const kind = (formData.get('kind') as string) || 'files'

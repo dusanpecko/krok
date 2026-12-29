@@ -230,6 +230,8 @@ export default function AdminRolesPage() {
                                 color = 'bg-amber-50 text-amber-700 border border-amber-200'
                               } else if (r === 'kuria') {
                                 color = 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                              } else if (r === 'redaktor') {
+                                color = 'bg-teal-50 text-teal-700 border border-teal-200'
                               }
 
                               return (

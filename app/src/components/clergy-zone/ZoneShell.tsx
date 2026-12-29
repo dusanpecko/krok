@@ -3,6 +3,7 @@ import { Archive, FolderOpen, IdCard, Lock, Search, Settings, UserRound } from '
 import type { ZoneAccess } from '@/lib/clergy-zone/access'
 import type { ZoneCategory } from '@/lib/clergy-zone/types'
 import ZoneLogout from './ZoneLogout'
+import { ZoneReportLink, ZoneReportNotice } from '@/components/annual-report/ZoneReportNotice'
 
 export type ZoneNavCategory = ZoneCategory & { current: number; archived: number }
 
@@ -12,6 +13,7 @@ export default function ZoneShell({
   categories,
   activeSlug,
   query = '',
+  hideReportNotice = false,
   children,
 }: {
   /** len zobrazované údaje – nie celý ZoneAccess (Supabase klient v props padá v dev režime pri prenose do prehliadača) */
@@ -19,10 +21,12 @@ export default function ZoneShell({
   categories: ZoneNavCategory[]
   activeSlug?: string | null
   query?: string
+  /** na samotnom dotazníku sa upozornenie na dotazník neopakuje */
+  hideReportNotice?: boolean
   children: React.ReactNode
 }) {
   return (
-    <div className="relative -mt-24 lg:-mt-32 bg-paper-warm min-h-screen text-ink pb-24">
+    <div className="relative -mt-24 lg:-mt-32 bg-paper-warm min-h-screen text-ink pb-24 overflow-x-clip">
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[700px] h-[400px] bg-gold/5 blur-[140px] pointer-events-none rounded-full" />
       <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-32 sm:pt-40">
         <header className="mb-8">
@@ -30,7 +34,8 @@ export default function ZoneShell({
             <p>
               Vitajte, <b className="text-ink">{access.name}</b>
             </p>
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-4">
+              <ZoneReportLink />
               <Link href="/knazska-zona/moje-udaje" className="inline-flex items-center gap-1.5 font-bold text-blue hover:underline">
                 <UserRound size={14} /> Moje údaje
               </Link>
@@ -45,6 +50,7 @@ export default function ZoneShell({
               <ZoneLogout />
             </div>
           </div>
+          {!hideReportNotice && <ZoneReportNotice />}
           <Link href="/knazska-zona" className="inline-block">
             <p className="text-xs font-black uppercase tracking-[0.2em] text-blue mb-2 inline-flex items-center gap-1.5">
               <Lock size={12} /> Žilinská diecéza · neverejné

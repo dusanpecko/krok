@@ -2,7 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
-import { createClient as createSupabaseClient } from '@supabase/supabase-js'
+import { createClient as createSupabaseClient, type User } from '@supabase/supabase-js'
 import { requirePermission } from '@/lib/auth'
 
 // Vytvoriť privilegovaného admin klienta na čítanie a správu rolí
@@ -18,11 +18,17 @@ const supabaseAdmin = createSupabaseClient(
 export async function getUsersWithRoles() {
   await requirePermission('manage_roles')
   // 1. Získať zoznam všetkých reálne registrovaných účtov zo Supabase Auth
-  const { data: { users: authUsers }, error: authError } = await supabaseAdmin.auth.admin.listUsers()
-
-  if (authError) {
-    console.error('[Actions] listUsers error:', authError)
-    return []
+  //    listUsers vracia po stránkach (predvolene len 50) – načítať všetky stránky
+  const authUsers: User[] = []
+  for (let page = 1; page <= 100; page++) {
+    const { data, error: authError } = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 1000 })
+    if (authError) {
+      console.error('[Actions] listUsers error:', authError)
+      if (page === 1) return []
+      break
+    }
+    authUsers.push(...data.users)
+    if (data.users.length < 1000) break
   }
 
   // 2. Načítať všetkých darcov pre priradenie VS a reálneho mena

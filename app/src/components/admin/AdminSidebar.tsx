@@ -20,13 +20,15 @@ import {
   Megaphone,
   Mail,
   BookUser,
-  Handshake, FolderLock, Building2, BookOpen, HandHeart, Images, LifeBuoy, IdCard, Award, Contact, CalendarCheck } from 'lucide-react'
+  Handshake, FolderLock, Building2, HandHeart, LifeBuoy, IdCard, ClipboardList } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useSupabase } from '@/components/providers/SupabaseProvider'
 import { useUserRole } from '@/hooks/useUserRole'
 import Image from 'next/image'
+import { getReportNotice } from '@/app/admin/rocny-vykaz/actions'
+import { DIOCESE_DASHBOARD, DIOCESE_NAV } from '@/lib/diocese/permissions'
 
 // KROK brand farby z logomanuálu
 const KROK = {
@@ -48,6 +50,8 @@ type NavLink = {
   children?: { href: string; label: string; icon: typeof LayoutDashboard; permission?: string }[]
 }
 
+const REPORTS_HREF = '/admin/rocny-vykaz'
+
 const mainLinks: NavLink[] = [
   { href: '/admin', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/', label: 'Zobraziť web', icon: Globe, external: true },
@@ -62,10 +66,10 @@ const mainLinks: NavLink[] = [
       { href: '/admin/platby', label: 'Online platby', icon: CreditCard, permission: 'view_bank' },
       { href: '/admin/granty', label: 'Granty', icon: FolderHeart, permission: 'view_grants' },
       { href: '/admin/projekty', label: 'Výzvy a projekty', icon: Megaphone, permission: 'manage_projects' },
-      { href: '/admin/aktuality', label: 'Aktuality', icon: FileText },
-      { href: '/admin/podporene-projekty', label: 'Podporené projekty', icon: FolderHeart },
-      { href: '/admin/na-stiahnutie', label: 'Na stiahnutie', icon: FileUp },
-      { href: '/admin/sponzori', label: 'Sponzori', icon: Handshake },
+      { href: '/admin/aktuality', label: 'Aktuality', icon: FileText, permission: 'manage_krok_web' },
+      { href: '/admin/podporene-projekty', label: 'Podporené projekty', icon: FolderHeart, permission: 'manage_krok_web' },
+      { href: '/admin/na-stiahnutie', label: 'Na stiahnutie', icon: FileUp, permission: 'manage_krok_web' },
+      { href: '/admin/sponzori', label: 'Sponzori', icon: Handshake, permission: 'manage_krok_web' },
     ],
   },
   { href: '/admin/farnosti', label: 'Farnosti', icon: Church, permission: 'manage_parishes' },
@@ -81,20 +85,13 @@ const mainLinks: NavLink[] = [
     ],
   },
   { href: '/admin/knazska-zona', label: 'Kňazská zóna', icon: FolderLock, permission: 'manage_clergy_docs' },
+  { href: REPORTS_HREF, label: 'Ročný výkaz', icon: ClipboardList, permission: 'manage_annual_reports' },
   {
     href: '/admin/web-dieceza',
     label: 'Web diecézy',
     icon: Building2,
-    permission: 'manage_diocese_web',
-    children: [
-      { href: '/admin/web-dieceza/aktuality', label: 'Aktuality', icon: FileText },
-      { href: '/admin/web-dieceza/casopis', label: 'Naša Žilinská diecéza', icon: BookOpen },
-      { href: '/admin/web-dieceza/dokumenty', label: 'Dokumenty pápežov', icon: FileText },
-      { href: '/admin/web-dieceza/galeria', label: 'Galéria', icon: Images },
-      { href: '/admin/web-dieceza/ocenenia', label: 'Ocenenia', icon: Award },
-      { href: '/admin/web-dieceza/kontakty', label: 'Kontakty', icon: Contact },
-      { href: '/admin/web-dieceza/podujatia', label: 'Podujatia', icon: CalendarCheck },
-    ],
+    // Prehľad sa pridá len vtedy, keď používateľ smie aspoň jednu sekciu
+    children: DIOCESE_NAV.map(({ href, label, icon, permission }) => ({ href, label, icon, permission })),
   },
 ]
 
@@ -115,9 +112,12 @@ interface AdminSidebarProps {
   isCollapsed?: boolean
   onToggle?: () => void
   isMobile?: boolean
+  /** Samostatná administrácia webu diecézy (diecézne roly, napr. Redaktor). */
+  dioceseMode?: boolean
+  dczaUrl?: string
 }
 
-export default function AdminSidebar({ isCollapsed = false, onToggle, isMobile = false }: AdminSidebarProps) {
+export default function AdminSidebar({ isCollapsed = false, onToggle, isMobile = false, dioceseMode = false, dczaUrl = 'https://dcza.sk' }: AdminSidebarProps) {
   const pathname = usePathname()
   const { supabase } = useSupabase()
   const { hasPermission } = useUserRole()
@@ -126,11 +126,34 @@ export default function AdminSidebar({ isCollapsed = false, onToggle, isMobile =
   const mounted = useIsClient()
 
   const allowed = (perm?: string) => !perm || hasPermission(perm)
-  const visibleMainLinks = mainLinks
-    .filter((link) => allowed(link.permission))
-    .map((link) => (link.children ? { ...link, children: link.children.filter((c) => allowed(c.permission)) } : link))
-    .filter((link) => !link.children || link.children.length > 0)
-  const visibleSettingsLinks = settingsLinks.filter(link => !link.permission || hasPermission(link.permission))
+
+  // výkazy čakajúce na úrad; počas náhľadu odkaz vidia len určení administrátori
+  const canReports = hasPermission('manage_annual_reports')
+  const [reports, setReports] = useState({ visible: false, waiting: 0 })
+  useEffect(() => {
+    if (!canReports) return
+    let active = true
+    getReportNotice().then((n) => { if (active) setReports(n) }).catch(() => {})
+    return () => { active = false }
+  }, [canReports, pathname])
+  const dioceseLinks: NavLink[] = [
+    { href: '/admin', label: 'Prehľad', icon: LayoutDashboard },
+    ...DIOCESE_NAV.filter((n) => allowed(n.permission)),
+    { href: '/admin/pomoc', label: 'Pomoc', icon: LifeBuoy },
+    { href: dczaUrl, label: 'Zobraziť web', icon: Globe, external: true },
+  ]
+  const visibleMainLinks = dioceseMode
+    ? dioceseLinks
+    : mainLinks
+        .filter((link) => allowed(link.permission) && (link.href !== REPORTS_HREF || reports.visible))
+        .map((link) => (link.children ? { ...link, children: link.children.filter((c) => allowed(c.permission)) } : link))
+        .filter((link) => !link.children || link.children.length > 0)
+        .map((link) =>
+          link.href === '/admin/web-dieceza' && link.children
+            ? { ...link, children: [{ href: DIOCESE_DASHBOARD.href, label: DIOCESE_DASHBOARD.label, icon: DIOCESE_DASHBOARD.icon }, ...link.children] }
+            : link,
+        )
+  const visibleSettingsLinks = dioceseMode ? [] : settingsLinks.filter(link => !link.permission || hasPermission(link.permission))
   const hasSettingsAccess = visibleSettingsLinks.length > 0
 
 
@@ -158,7 +181,17 @@ export default function AdminSidebar({ isCollapsed = false, onToggle, isMobile =
       <div className={`flex-shrink-0 border-b border-white/10 ${isCollapsed ? 'p-3' : 'p-5'}`}>
         <div className="flex items-center gap-3">
           {/* Logo */}
-          {isCollapsed ? (
+          {dioceseMode ? (
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Image src="/dcza/erb-240.png" alt="Žilinská diecéza" width={36} height={36} className="w-9 h-9 object-contain shrink-0" priority />
+              {!isCollapsed && (
+                <div className="min-w-0 leading-tight">
+                  <p className="text-sm font-bold text-white truncate">Žilinská diecéza</p>
+                  <p className="text-[10px] text-blue-200/60 uppercase tracking-wider">Administrácia webu</p>
+                </div>
+              )}
+            </div>
+          ) : isCollapsed ? (
             /* Zbalený: len malá ikona loga */
             <div className="w-9 h-9 rounded-lg overflow-hidden flex items-center justify-center bg-white/10">
               <Image
@@ -194,7 +227,7 @@ export default function AdminSidebar({ isCollapsed = false, onToggle, isMobile =
             {/* Sekcia label */}
             {!isCollapsed && (
               <p className="px-3 pt-2 pb-1 text-[10px] font-semibold text-blue-300/50 uppercase tracking-widest">
-                Hlavné
+                {dioceseMode ? 'Web diecézy' : 'Hlavné'}
               </p>
             )}
 
@@ -268,6 +301,14 @@ export default function AdminSidebar({ isCollapsed = false, onToggle, isMobile =
                       {link.label}
                     </span>
                   )}
+                  {link.href === REPORTS_HREF && reports.waiting > 0 && (
+                    <span
+                      title={`Čaká na kontrolu: ${reports.waiting}`}
+                      className={`min-w-5 h-5 px-1.5 rounded-full bg-red-600 text-white text-[11px] font-bold flex items-center justify-center ${isCollapsed ? 'absolute -top-1 -right-1' : ''}`}
+                    >
+                      {reports.waiting}
+                    </span>
+                  )}
                   {active && (
                     <div className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-r-full"
                          style={{ backgroundColor: KROK.yellow }} />
@@ -283,10 +324,10 @@ export default function AdminSidebar({ isCollapsed = false, onToggle, isMobile =
             })}
 
             {/* Separator */}
-            <div className="my-3"><div className="h-px bg-white/10" /></div>
+            {hasSettingsAccess && <div className="my-3"><div className="h-px bg-white/10" /></div>}
 
             {/* Nastavenia */}
-            {!isCollapsed && (
+            {!isCollapsed && hasSettingsAccess && (
               <p className="px-3 pt-1 pb-1 text-[10px] font-semibold text-blue-300/50 uppercase tracking-widest">
                 Nastavenia & Nástroje
               </p>

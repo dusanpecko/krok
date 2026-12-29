@@ -1,12 +1,14 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { requirePermission } from '@/lib/auth'
+import { requireAnyPermission, requirePermission } from '@/lib/auth'
+import { DIOCESE_PERM } from '@/lib/diocese/permissions'
 import { dioceseDb } from '@/lib/diocese/public'
 import { listIssues, saveIssue, storeCover, syncFromZachej, type MagazineInput, type MagazineRow } from '@/lib/diocese/magazine'
 import { generateSlug } from '@/lib/slug'
 import {
-  getAdminPost, listAdminCategories, listAdminPosts, storePostImage, writePost,
+  acquirePostLock, getAdminPost, isLockedByOther, listAdminCategories, listAdminPosts, lockHolderName, releasePostLock, storePostImage, writePost,
+  type PostLockResult,
   type AdminDioceseCategory, type AdminDiocesePost, type DiocesePostInput,
 } from '@/lib/diocese/posts-admin'
 import { listDocuments, syncKbsDocuments, type DioceseDocument } from '@/lib/diocese/documents'
@@ -19,6 +21,8 @@ import { deleteContactSection, loadContactsAdmin, moveContactSection, writeConta
 /** Web diecézy dcza.sk – správa kúriou (§ 20, D3). Zatiaľ časopis. */
 
 const PERM = 'manage_diocese_web'
+/** Články (aktuality) – smie aj Redaktor; kategórie a zvyšok webu len PERM. */
+const POSTS_PERM = DIOCESE_PERM.posts
 type Result<T = object> = ({ success: true } & T) | { success: false; error: string }
 const fail = (err: unknown) => ({ success: false as const, error: err instanceof Error ? err.message : 'Neznáma chyba' })
 
@@ -28,13 +32,13 @@ function revalidateMagazine() {
 }
 
 export async function adminListMagazine(): Promise<MagazineRow[]> {
-  await requirePermission(PERM)
+  await requirePermission(DIOCESE_PERM.magazine)
   return listIssues(dioceseDb())
 }
 
 export async function adminSaveMagazine(id: string | null, input: MagazineInput): Promise<Result<{ id: string }>> {
   try {
-    await requirePermission(PERM)
+    await requirePermission(DIOCESE_PERM.magazine)
     const res = await saveIssue(dioceseDb(), id, input)
     if (res.success) revalidateMagazine()
     return res
@@ -45,7 +49,7 @@ export async function adminSaveMagazine(id: string | null, input: MagazineInput)
 
 export async function adminDeleteMagazine(id: string): Promise<Result> {
   try {
-    await requirePermission(PERM)
+    await requirePermission(DIOCESE_PERM.magazine)
     const { error } = await dioceseDb().from('diocese_magazine_issues').delete().eq('id', id)
     if (error) return { success: false, error: 'Zmazanie zlyhalo.' }
     revalidateMagazine()
@@ -58,7 +62,7 @@ export async function adminDeleteMagazine(id: string): Promise<Result> {
 /** Nahratie obálky (JPG/PNG/WebP) → WebP na B2. */
 export async function adminUploadMagazineCover(formData: FormData): Promise<Result<{ url: string }>> {
   try {
-    await requirePermission(PERM)
+    await requirePermission(DIOCESE_PERM.magazine)
     const file = formData.get('file')
     if (!(file instanceof File) || !file.type.startsWith('image/')) return { success: false, error: 'Vyberte obrázok obálky.' }
     if (file.size > 15 * 1024 * 1024) return { success: false, error: 'Obrázok je väčší ako 15 MB.' }
@@ -71,7 +75,7 @@ export async function adminUploadMagazineCover(formData: FormData): Promise<Resu
 
 export async function adminSyncMagazine(): Promise<Result<{ added: string[]; updated: string[]; errors: string[] }>> {
   try {
-    await requirePermission(PERM)
+    await requirePermission(DIOCESE_PERM.magazine)
     const res = await syncFromZachej(dioceseDb())
     revalidateMagazine()
     return { success: true, ...res }
@@ -90,20 +94,58 @@ function revalidateNews(slug?: string) {
 }
 
 export async function adminListDiocesePosts(): Promise<{ posts: AdminDiocesePost[]; categories: AdminDioceseCategory[] }> {
-  await requirePermission(PERM)
+  const { user } = await requirePermission(POSTS_PERM)
   const db = dioceseDb()
   const [posts, categories] = await Promise.all([listAdminPosts(db), listAdminCategories(db)])
-  return { posts, categories }
+  // kto čo práve upravuje (iní ako ja) – odznak v zozname
+  const holders = [...new Set(posts.filter((p) => isLockedByOther(p, user.id)).map((p) => p.locked_by!))]
+  const names = new Map(await Promise.all(holders.map(async (h) => [h, await lockHolderName(db, h)] as const)))
+  return { posts: posts.map((p) => ({ ...p, lock_holder: isLockedByOther(p, user.id) ? names.get(p.locked_by!) ?? null : null })), categories }
+}
+
+export interface DioceseDashboardPost { id: string; title: string; published: boolean; published_at: string; updated_at: string; mine: boolean }
+export interface DioceseDashboardData {
+  published: number
+  drafts: number
+  thisMonth: number
+  mine: number
+  recent: DioceseDashboardPost[]
+  myDrafts: DioceseDashboardPost[]
+}
+
+/** Prehľad pre dashboard webu diecézy (/admin na dcza.sk, rola Redaktor). */
+export async function adminDioceseDashboard(): Promise<DioceseDashboardData> {
+  const { user } = await requirePermission(POSTS_PERM)
+  const db = dioceseDb()
+  const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString()
+  const count = (q: PromiseLike<{ count: number | null }>) => Promise.resolve(q).then((r) => r.count ?? 0)
+  const head = () => db.from('diocese_posts').select('id', { count: 'exact', head: true })
+  const cols = 'id, title, published, published_at, updated_at, created_by, updated_by'
+  type R = { id: string; title: string; published: boolean; published_at: string; updated_at: string; created_by: string | null; updated_by: string | null }
+  const toItem = (r: R): DioceseDashboardPost => ({ id: r.id, title: r.title, published: r.published, published_at: r.published_at, updated_at: r.updated_at, mine: r.created_by === user.id })
+  const [published, drafts, thisMonth, mine, recent, myDrafts] = await Promise.all([
+    count(head().eq('published', true)),
+    count(head().eq('published', false)),
+    count(head().eq('published', true).gte('published_at', monthStart)),
+    count(head().eq('created_by', user.id)),
+    db.from('diocese_posts').select(cols).order('updated_at', { ascending: false }).limit(10),
+    db.from('diocese_posts').select(cols).eq('published', false).or(`created_by.eq.${user.id},updated_by.eq.${user.id}`).order('updated_at', { ascending: false }).limit(10),
+  ])
+  return {
+    published, drafts, thisMonth, mine,
+    recent: ((recent.data ?? []) as R[]).map(toItem),
+    myDrafts: ((myDrafts.data ?? []) as R[]).map(toItem),
+  }
 }
 
 export async function adminGetDiocesePost(id: string): Promise<AdminDiocesePost | null> {
-  await requirePermission(PERM)
+  await requirePermission(POSTS_PERM)
   return /^[0-9a-f-]{36}$/i.test(id) ? getAdminPost(dioceseDb(), id) : null
 }
 
-export async function adminSaveDiocesePost(input: DiocesePostInput): Promise<Result<{ id: string; slug: string }>> {
+export async function adminSaveDiocesePost(input: DiocesePostInput): Promise<Result<{ id: string; slug: string; updated_at: string }>> {
   try {
-    const { user } = await requirePermission(PERM)
+    const { user } = await requirePermission(POSTS_PERM)
     const res = await writePost(dioceseDb(), user.id, input)
     if (res.success) revalidateNews(res.slug)
     return res
@@ -112,11 +154,23 @@ export async function adminSaveDiocesePost(input: DiocesePostInput): Promise<Res
   }
 }
 
+/** Zámok úprav článku (079): získať/obnoviť pri otvorení editora a každých 30 s; force = prevziať. */
+export async function adminLockDiocesePost(id: string, force = false): Promise<PostLockResult> {
+  const { user } = await requirePermission(POSTS_PERM)
+  return acquirePostLock(dioceseDb(), id, user.id, force)
+}
+
+export async function adminUnlockDiocesePost(id: string): Promise<void> {
+  const { user } = await requirePermission(POSTS_PERM)
+  await releasePostLock(dioceseDb(), id, user.id)
+}
+
 export async function adminDeleteDiocesePost(id: string): Promise<Result> {
   try {
-    await requirePermission(PERM)
+    const { user } = await requirePermission(POSTS_PERM)
     const db = dioceseDb()
-    const { data } = await db.from('diocese_posts').select('slug').eq('id', id).maybeSingle()
+    const { data } = await db.from('diocese_posts').select('slug, locked_by, locked_at').eq('id', id).maybeSingle()
+    if (data && isLockedByOther(data, user.id)) return { success: false, error: `Článok práve upravuje ${await lockHolderName(db, data.locked_by!)} – nedá sa zmazať.` }
     const { error } = await db.from('diocese_posts').delete().eq('id', id)
     if (error) return { success: false, error: 'Zmazanie zlyhalo.' }
     // stará adresa (import) už nemá kam viesť – presmerovanie na zoznam
@@ -128,10 +182,10 @@ export async function adminDeleteDiocesePost(id: string): Promise<Result> {
   }
 }
 
-/** Obrázok pre článok (titulný alebo v texte editora). */
+/** Obrázok pre článok (titulný alebo v texte editora) alebo ocenenie. */
 export async function adminUploadDioceseImage(formData: FormData): Promise<{ url?: string; error?: string }> {
   try {
-    await requirePermission(PERM)
+    await requireAnyPermission([POSTS_PERM, DIOCESE_PERM.awards])
     const file = formData.get('file') ?? formData.get('image')
     if (!(file instanceof File) || !file.type.startsWith('image/')) return { error: 'Vyberte obrázok.' }
     if (file.size > 15 * 1024 * 1024) return { error: 'Obrázok je väčší ako 15 MB.' }
@@ -201,7 +255,7 @@ export async function adminDeleteDioceseCategory(id: string): Promise<Result> {
 }
 
 export async function adminListDioceseCategories(): Promise<AdminDioceseCategory[]> {
-  await requirePermission(PERM)
+  await requirePermission(POSTS_PERM)
   return listAdminCategories(dioceseDb())
 }
 
@@ -317,13 +371,13 @@ function revalidateGallery() {
 }
 
 export async function adminDioceseGalleryLoad(_scope: string): Promise<GalleryOverview> {
-  await requirePermission(PERM)
+  await requirePermission(DIOCESE_PERM.gallery)
   return loadDioceseGallery(dioceseDb())
 }
 
 export async function adminDioceseGallerySaveAlbum(_scope: string, albumId: string | null, input: AlbumInput): Promise<Result<{ id: string }>> {
   try {
-    const { user } = await requirePermission(PERM)
+    const { user } = await requirePermission(DIOCESE_PERM.gallery)
     const res = await writeDioceseAlbum(dioceseDb(), albumId, input, user.id)
     if (res.success) revalidateGallery()
     return res
@@ -334,7 +388,7 @@ export async function adminDioceseGallerySaveAlbum(_scope: string, albumId: stri
 
 export async function adminDioceseGalleryUpload(_scope: string, albumId: string, formData: FormData): Promise<Result<{ photo: GalleryPhoto }>> {
   try {
-    const { user } = await requirePermission(PERM)
+    const { user } = await requirePermission(DIOCESE_PERM.gallery)
     const file = formData.get('file')
     if (!(file instanceof File)) return { success: false, error: 'Chýba súbor.' }
     const res = await addDiocesePhoto(dioceseDb(), albumId, file, user.id)
@@ -347,7 +401,7 @@ export async function adminDioceseGalleryUpload(_scope: string, albumId: string,
 
 export async function adminDioceseGalleryUpdatePhotos(_scope: string, albumId: string, input: { order?: string[]; captions?: Record<string, string>; coverId?: string | null }): Promise<Result> {
   try {
-    await requirePermission(PERM)
+    await requirePermission(DIOCESE_PERM.gallery)
     const res = await updateDiocesePhotos(dioceseDb(), albumId, input)
     if (res.success) revalidateGallery()
     return res
@@ -358,7 +412,7 @@ export async function adminDioceseGalleryUpdatePhotos(_scope: string, albumId: s
 
 export async function adminDioceseGalleryDeletePhoto(_scope: string, photoId: string): Promise<Result> {
   try {
-    await requirePermission(PERM)
+    await requirePermission(DIOCESE_PERM.gallery)
     const res = await deleteDiocesePhoto(dioceseDb(), photoId)
     if (res.success) revalidateGallery()
     return res
@@ -369,7 +423,7 @@ export async function adminDioceseGalleryDeletePhoto(_scope: string, photoId: st
 
 export async function adminDioceseGalleryDeleteAlbum(_scope: string, albumId: string): Promise<Result> {
   try {
-    await requirePermission(PERM)
+    await requirePermission(DIOCESE_PERM.gallery)
     const res = await deleteDioceseAlbum(dioceseDb(), albumId)
     if (res.success) revalidateGallery()
     return res
@@ -386,13 +440,13 @@ function revalidateAwards() {
 }
 
 export async function adminLoadAwards(): Promise<AwardsAdminData> {
-  await requirePermission(PERM)
+  await requirePermission(DIOCESE_PERM.awards)
   return loadAwardsAdmin(dioceseDb())
 }
 
 export async function adminSaveAward(id: string | null, input: AwardInput): Promise<Result<{ id: string }>> {
   try {
-    await requirePermission(PERM)
+    await requirePermission(DIOCESE_PERM.awards)
     const res = await writeAward(dioceseDb(), id, input)
     if (res.success) revalidateAwards()
     return res
@@ -403,7 +457,7 @@ export async function adminSaveAward(id: string | null, input: AwardInput): Prom
 
 export async function adminMoveAward(id: string, dir: -1 | 1): Promise<Result> {
   try {
-    await requirePermission(PERM)
+    await requirePermission(DIOCESE_PERM.awards)
     const res = await moveAward(dioceseDb(), id, dir)
     if (res.success) revalidateAwards()
     return res
@@ -414,7 +468,7 @@ export async function adminMoveAward(id: string, dir: -1 | 1): Promise<Result> {
 
 export async function adminDeleteAward(id: string): Promise<Result> {
   try {
-    await requirePermission(PERM)
+    await requirePermission(DIOCESE_PERM.awards)
     const { error } = await dioceseDb().from('diocese_awards').delete().eq('id', id)
     if (error) return { success: false, error: 'Zmazanie zlyhalo.' }
     revalidateAwards()
@@ -432,13 +486,13 @@ function revalidateContacts() {
 }
 
 export async function adminLoadContacts(): Promise<ContactsAdminData> {
-  await requirePermission(PERM)
+  await requirePermission(DIOCESE_PERM.contacts)
   return loadContactsAdmin(dioceseDb())
 }
 
 export async function adminSaveContactSection(id: string | null, input: ContactSectionInput): Promise<Result<{ id: string }>> {
   try {
-    const { user } = await requirePermission(PERM)
+    const { user } = await requirePermission(DIOCESE_PERM.contacts)
     const res = await writeContactSection(dioceseDb(), id, input, user.id)
     if (res.success) revalidateContacts()
     return res
@@ -449,7 +503,7 @@ export async function adminSaveContactSection(id: string | null, input: ContactS
 
 export async function adminMoveContactSection(id: string, dir: -1 | 1): Promise<Result> {
   try {
-    const { user } = await requirePermission(PERM)
+    const { user } = await requirePermission(DIOCESE_PERM.contacts)
     const res = await moveContactSection(dioceseDb(), id, dir, user.id)
     if (res.success) revalidateContacts()
     return res
@@ -460,7 +514,7 @@ export async function adminMoveContactSection(id: string, dir: -1 | 1): Promise<
 
 export async function adminDeleteContactSection(id: string): Promise<Result> {
   try {
-    const { user } = await requirePermission(PERM)
+    const { user } = await requirePermission(DIOCESE_PERM.contacts)
     const res = await deleteContactSection(dioceseDb(), id, user.id)
     if (res.success) revalidateContacts()
     return res

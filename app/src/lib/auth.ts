@@ -106,3 +106,15 @@ export async function requirePermission(
   }
   return { user, ...access }
 }
+
+/** Vyžaduje aspoň jedno z oprávnení. Administrátor má prístup ku všetkému. */
+export async function requireAnyPermission(
+  permissions: string[]
+): Promise<{ user: User } & UserAccess> {
+  const user = await requireAuth()
+  const access = await getUserAccess(user.id)
+  if (!access.isAdmin && !permissions.some((p) => access.permissions.includes(p))) {
+    throw new ForbiddenError()
+  }
+  return { user, ...access }
+}

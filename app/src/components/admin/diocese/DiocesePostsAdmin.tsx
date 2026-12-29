@@ -3,9 +3,10 @@
 import { useMemo, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ArrowDown, ArrowUp, Eye, EyeOff, ImageOff, Pencil, Pin, Plus, Save, Search, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Eye, EyeOff, ImageOff, Lock, Pencil, Pin, Plus, Save, Search, Trash2, X } from 'lucide-react'
 import { adminDeleteDioceseCategory, adminMoveDioceseCategory, adminSaveDioceseCategory } from '@/app/admin/web-dieceza/actions'
 import type { AdminDioceseCategory, AdminDiocesePost } from '@/lib/diocese/posts-admin'
+import { useUserRole } from '@/hooks/useUserRole'
 import { btnPrimary, btnSecondary, cardCls, checkboxCls, inputCls, Notice, SectionTitle } from '@/components/admin/projects/ui'
 
 type Msg = { kind: 'success' | 'error' | 'info'; text: string } | null
@@ -15,6 +16,8 @@ const fmt = (iso: string) => new Date(iso).toLocaleDateString('sk-SK', { day: 'n
 /** Aktuality webu diecézy – zoznam a kategórie (§ 20, D3). */
 export default function DiocesePostsAdmin({ posts, categories }: { posts: AdminDiocesePost[]; categories: AdminDioceseCategory[] }) {
   const [tab, setTab] = useState<'posts' | 'categories'>('posts')
+  // kategórie spravuje len správca webu diecézy; Redaktor píše články
+  const canCategories = useUserRole().hasPermission('manage_diocese_web')
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
       <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm flex flex-wrap items-start justify-between gap-4">
@@ -33,13 +36,13 @@ export default function DiocesePostsAdmin({ posts, categories }: { posts: AdminD
             ['posts', `Články (${posts.length})`],
             ['categories', `Kategórie (${categories.length})`],
           ] as const
-        ).map(([k, l]) => (
+        ).filter(([k]) => k === 'posts' || canCategories).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setTab(k)} className={`px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer ${tab === k ? 'bg-blue-600 text-white shadow' : 'text-gray-500 hover:bg-gray-50'}`}>
             {l}
           </button>
         ))}
       </div>
-      {tab === 'posts' ? <PostsTab posts={posts} categories={categories} /> : <CategoriesTab categories={categories} />}
+      {tab === 'posts' || !canCategories ? <PostsTab posts={posts} categories={categories} /> : <CategoriesTab categories={categories} />}
     </div>
   )
 }
@@ -106,6 +109,11 @@ function PostsTab({ posts, categories }: { posts: AdminDiocesePost[]; categories
                   {fmt(p.published_at)} · {p.category_ids.map((c) => catName.get(c)).filter(Boolean).join(', ') || 'bez kategórie'}
                 </p>
               </div>
+              {p.lock_holder && (
+                <span className="shrink-0 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-700 inline-flex items-center gap-1" title="Článok sa práve upravuje – otvorí sa len na čítanie">
+                  <Lock size={11} /> upravuje {p.lock_holder}
+                </span>
+              )}
               {p.published ? (
                 <span className="text-xs font-bold text-emerald-600 inline-flex items-center gap-1">
                   <Eye size={13} /> Zverejnené

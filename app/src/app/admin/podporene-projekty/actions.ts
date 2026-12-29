@@ -2,7 +2,7 @@
 
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { revalidatePath } from 'next/cache'
-import { requireAdmin } from '@/lib/auth'
+import { requirePermission } from '@/lib/auth'
 import { uploadImage, deleteImage } from '@/lib/storage'
 
 const supabaseAdmin = createSupabaseClient(
@@ -43,7 +43,7 @@ function getB2KeyFromUrl(url?: string | null): string | null {
  * Zoznam všetkých podporených projektov pre admin prostredie.
  */
 export async function getSupportedProjects() {
-  await requireAdmin()
+  await requirePermission('manage_krok_web')
   const { data, error } = await supabaseAdmin
     .from('supported_projects')
     .select('*')
@@ -62,7 +62,7 @@ export async function getSupportedProjects() {
  * Vytvorí alebo aktualizuje podporený projekt.
  */
 export async function upsertSupportedProject(payload: SupportedProjectPayload) {
-  await requireAdmin()
+  await requirePermission('manage_krok_web')
 
   const dbPayload = {
     year: payload.year,
@@ -120,7 +120,7 @@ export async function upsertSupportedProject(payload: SupportedProjectPayload) {
  * Vymaže podporený projekt.
  */
 export async function deleteSupportedProject(id: string) {
-  await requireAdmin()
+  await requirePermission('manage_krok_web')
 
   // Vymažeme priradený obrázok z B2
   const { data: existing } = await supabaseAdmin
@@ -153,7 +153,7 @@ export async function deleteSupportedProject(id: string) {
  * Server Action na nahrávanie ilustračného obrázka projektu na Backblaze B2.
  */
 export async function uploadSupportedProjectImage(formData: FormData) {
-  await requireAdmin()
+  await requirePermission('manage_krok_web')
   try {
     const file = formData.get('file') as File
     const projectId = formData.get('projectId') as string

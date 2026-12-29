@@ -2,7 +2,7 @@
 
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { revalidatePath } from 'next/cache'
-import { requireAdmin } from '@/lib/auth'
+import { requirePermission } from '@/lib/auth'
 import { uploadImage, deleteImage, getB2KeyFromUrl } from '@/lib/storage'
 import { sortSponsors, type Sponsor, type SponsorPayload } from '@/lib/sponsors/types'
 
@@ -44,7 +44,7 @@ function revalidate() {
 }
 
 export async function getSponsors(): Promise<Sponsor[]> {
-  await requireAdmin()
+  await requirePermission('manage_krok_web')
   const { data, error } = await supabaseAdmin
     .from('sponsors')
     .select('*')
@@ -58,7 +58,7 @@ export async function getSponsors(): Promise<Sponsor[]> {
 }
 
 export async function upsertSponsor(payload: SponsorPayload): Promise<{ success: true; id: string } | { success: false; error: string }> {
-  await requireAdmin()
+  await requirePermission('manage_krok_web')
 
   const name = payload.name?.trim()
   if (!name) return { success: false, error: 'Názov sponzora je povinný.' }
@@ -117,7 +117,7 @@ export async function upsertSponsor(payload: SponsorPayload): Promise<{ success:
 }
 
 export async function deleteSponsor(id: string): Promise<{ success: boolean; error?: string }> {
-  await requireAdmin()
+  await requirePermission('manage_krok_web')
   const { data: existing } = await supabaseAdmin.from('sponsors').select('logo_url, logo_dark_url').eq('id', id).maybeSingle()
   await deleteB2ByUrl(existing?.logo_url as string | null)
   await deleteB2ByUrl(existing?.logo_dark_url as string | null)
@@ -135,7 +135,7 @@ export async function deleteSponsor(id: string): Promise<{ success: boolean; err
  * Nahrá (už orezané) logo na B2. FormData: file, sponsorId?, variant (light | dark).
  */
 export async function uploadSponsorLogo(formData: FormData): Promise<{ url: string } | { error: string }> {
-  await requireAdmin()
+  await requirePermission('manage_krok_web')
   try {
     const file = formData.get('file')
     const sponsorId = (formData.get('sponsorId') as string | null) || null

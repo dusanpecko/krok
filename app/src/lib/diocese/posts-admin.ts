@@ -19,6 +19,10 @@ export interface AdminDiocesePost {
   pinned: boolean
   source: string | null
   updated_at: string
+  locked_by: string | null
+  locked_at: string | null
+  /** meno toho, kto článok práve upravuje (len v zozname, ak je zámok platný) */
+  lock_holder?: string | null
   category_ids: string[]
 }
 
@@ -32,6 +36,8 @@ export interface DiocesePostInput {
   published_at?: string | null
   pinned?: boolean
   category_ids: string[]
+  /** updated_at verzie, ktorú editor otvoril – ak sa medzitým zmenila, uloženie sa odmietne */
+  expected_updated_at?: string | null
 }
 
 export interface AdminDioceseCategory {
@@ -44,7 +50,7 @@ export interface AdminDioceseCategory {
   post_count: number
 }
 
-const COLUMNS = 'id, slug, title, excerpt, content, image_url, published, published_at, pinned, source, updated_at, diocese_post_category_links(category_id)'
+const COLUMNS = 'id, slug, title, excerpt, content, image_url, published, published_at, pinned, source, updated_at, locked_by, locked_at, diocese_post_category_links(category_id)'
 type Row = Omit<AdminDiocesePost, 'category_ids'> & { diocese_post_category_links: { category_id: string }[] }
 const toPost = ({ diocese_post_category_links: l, ...p }: Row): AdminDiocesePost => ({ ...p, category_ids: (l ?? []).map((x) => x.category_id) })
 
@@ -70,7 +76,7 @@ async function uniqueSlug(db: SupabaseClient, title: string, exceptId?: string):
   return `${base}-${Date.now()}`
 }
 
-export async function writePost(db: SupabaseClient, userId: string, input: DiocesePostInput): Promise<{ success: true; id: string; slug: string } | { success: false; error: string }> {
+export async function writePost(db: SupabaseClient, userId: string, input: DiocesePostInput): Promise<{ success: true; id: string; slug: string; updated_at: string } | { success: false; error: string }> {
   const title = input.title?.trim()
   if (!title) return { success: false, error: 'Vyplňte nadpis.' }
   const content = sanitizeDioceseHtml(input.content)
@@ -91,11 +97,18 @@ export async function writePost(db: SupabaseClient, userId: string, input: Dioce
   let id = input.id
   let slug: string
   if (id) {
-    const { data: existing } = await db.from('diocese_posts').select('slug, published, title').eq('id', id).maybeSingle()
+    const { data: existing } = await db.from('diocese_posts').select('slug, published, title, updated_at, locked_by, locked_at').eq('id', id).maybeSingle()
     if (!existing) return { success: false, error: 'Článok sa nenašiel.' }
+    if (isLockedByOther(existing, userId)) {
+      return { success: false, error: `Článok práve upravuje ${await lockHolderName(db, existing.locked_by!)} – uloženie sa neurobilo.` }
+    }
+    if (input.expected_updated_at && Date.parse(existing.updated_at) !== Date.parse(input.expected_updated_at)) {
+      return { success: false, error: 'Článok medzitým upravil niekto iný. Skopírujte si svoje zmeny, obnovte stránku a zapracujte ich znova.' }
+    }
     // adresa sa mení len pri nezverejnenom článku (zdieľané odkazy majú fungovať)
     slug = !existing.published && existing.title !== title ? await uniqueSlug(db, title, id) : existing.slug
-    const { error } = await db.from('diocese_posts').update({ ...row, slug }).eq('id', id)
+    // uložením zámok ostáva (a obnoví sa) – editor ho uvoľní pri odchode
+    const { error } = await db.from('diocese_posts').update({ ...row, slug, locked_by: userId, locked_at: new Date().toISOString() }).eq('id', id)
     if (error) return { success: false, error: 'Uloženie zlyhalo.' }
   } else {
     slug = await uniqueSlug(db, title)
@@ -106,7 +119,49 @@ export async function writePost(db: SupabaseClient, userId: string, input: Dioce
   await db.from('diocese_post_category_links').delete().eq('post_id', id)
   const cats = Array.from(new Set(input.category_ids ?? []))
   if (cats.length) await db.from('diocese_post_category_links').insert(cats.map((category_id) => ({ post_id: id, category_id })))
-  return { success: true, id: id!, slug }
+  return { success: true, id: id!, slug, updated_at: row.updated_at }
+}
+
+// ------------------------------------------------------------ zámok úprav (079)
+
+/** Zámok vyprší, keď ho editor 90 s neobnoví (obnovuje každých 30 s; zatvorená karta). */
+export const POST_LOCK_TTL_MS = 90_000
+
+type LockRow = { locked_by: string | null; locked_at: string | null }
+
+export function isLockedByOther(row: LockRow, userId: string): boolean {
+  return !!row.locked_by && row.locked_by !== userId && !!row.locked_at && Date.now() - Date.parse(row.locked_at) < POST_LOCK_TTL_MS
+}
+
+/** Meno toho, kto drží zámok: meno pri role → meno z účtu → e-mail. */
+export async function lockHolderName(db: SupabaseClient, userId: string): Promise<string> {
+  const { data: role } = await db.from('user_roles').select('name').eq('id', userId).not('name', 'is', null).limit(1).maybeSingle()
+  if (role?.name) return role.name as string
+  const { data } = await db.auth.admin.getUserById(userId)
+  const u = data?.user
+  return (u?.user_metadata?.full_name as string | undefined) || (u?.user_metadata?.name as string | undefined) || u?.email || 'iný používateľ'
+}
+
+export type PostLockResult = { ok: true } | { ok: false; holder: string; since: string | null }
+
+/**
+ * Získa alebo obnoví zámok článku (atomicky: len ak je voľný, vypršaný alebo už môj).
+ * force = prevziať aj cudzí zámok (druhému sa potom uloženie odmietne).
+ */
+export async function acquirePostLock(db: SupabaseClient, id: string, userId: string, force = false): Promise<PostLockResult> {
+  const now = new Date()
+  let q = db.from('diocese_posts').update({ locked_by: userId, locked_at: now.toISOString() }).eq('id', id)
+  if (!force) q = q.or(`locked_by.is.null,locked_by.eq.${userId},locked_at.is.null,locked_at.lt.${new Date(now.getTime() - POST_LOCK_TTL_MS).toISOString()}`)
+  const { data } = await q.select('id')
+  if (data?.length) return { ok: true }
+  const { data: row } = await db.from('diocese_posts').select('locked_by, locked_at').eq('id', id).maybeSingle()
+  if (!row) return { ok: false, holder: 'nikto – článok sa nenašiel', since: null }
+  return { ok: false, holder: row.locked_by ? await lockHolderName(db, row.locked_by) : 'iný používateľ', since: row.locked_at }
+}
+
+/** Uvoľní zámok – len ak ho drží daný používateľ. */
+export async function releasePostLock(db: SupabaseClient, id: string, userId: string): Promise<void> {
+  await db.from('diocese_posts').update({ locked_by: null, locked_at: null }).eq('id', id).eq('locked_by', userId)
 }
 
 /** Obrázok článku (titulný aj v texte) → WebP na B2, max. 2000 px. */

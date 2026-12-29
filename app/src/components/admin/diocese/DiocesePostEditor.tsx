@@ -1,11 +1,11 @@
 'use client'
 
-import { useRef, useState, useTransition } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, ExternalLink, ImagePlus, Loader2, Pin, Save, Send, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ExternalLink, ImagePlus, Loader2, Lock, Pin, Save, Send, Trash2, X } from 'lucide-react'
 import SimpleRichTextEditor from '@/components/admin/SimpleRichTextEditor'
-import { adminDeleteDiocesePost, adminSaveDiocesePost, adminUploadDioceseImage } from '@/app/admin/web-dieceza/actions'
+import { adminDeleteDiocesePost, adminLockDiocesePost, adminSaveDiocesePost, adminUnlockDiocesePost, adminUploadDioceseImage } from '@/app/admin/web-dieceza/actions'
 import type { AdminDioceseCategory, AdminDiocesePost, DiocesePostInput } from '@/lib/diocese/posts-admin'
 import { btnPrimary, btnSecondary, cardCls, checkboxCls, Field, inputCls, Notice } from '@/components/admin/projects/ui'
 
@@ -14,6 +14,74 @@ type Msg = { kind: 'success' | 'error' | 'info'; text: string } | null
 const toLocal = (iso: string | null | undefined) => {
   const d = iso ? new Date(iso) : new Date()
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+}
+
+type LockState =
+  | { state: 'loading' }
+  | { state: 'mine' }
+  | { state: 'other'; holder: string; since: string | null } // drží ho niekto iný – len na čítanie
+  | { state: 'lost'; holder: string } // počas úpravy ho prevzal niekto iný
+
+const LOCK_REFRESH_MS = 30_000
+const fmtTime = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }) : '')
+// odložené uvoľnenie zámku: po uložení sa editor znova pripojí (key) – nové pripojenie uvoľnenie zruší
+const pendingUnlock = new Map<string, ReturnType<typeof setTimeout>>()
+
+/**
+ * Zámok úprav (079): kým článok upravuje jeden, druhý ho vidí len na čítanie s menom toho, kto ho drží.
+ * Zámok sa obnovuje každých 30 s; po zatvorení karty vyprší do 90 s.
+ */
+function usePostLock(postId: string | undefined, onFreed: () => void) {
+  const [lock, setLock] = useState<LockState>(postId ? { state: 'loading' } : { state: 'mine' })
+  const onFreedRef = useRef(onFreed)
+  useEffect(() => {
+    onFreedRef.current = onFreed
+  })
+
+  useEffect(() => {
+    if (!postId) return
+    const pending = pendingUnlock.get(postId)
+    if (pending) {
+      clearTimeout(pending)
+      pendingUnlock.delete(postId)
+    }
+    let alive = true
+    let wasOther = false
+    const tick = async () => {
+      const res = await adminLockDiocesePost(postId).catch(() => null)
+      if (!alive || !res) return
+      if (res.ok) {
+        // článok sa uvoľnil – načítať jeho aktuálnu verziu (mohol sa medzitým zmeniť)
+        setLock({ state: 'mine' })
+        if (wasOther) {
+          wasOther = false
+          onFreedRef.current()
+        }
+      } else {
+        setLock((prev) => (prev.state === 'mine' || prev.state === 'lost' ? { state: 'lost', holder: res.holder } : { state: 'other', holder: res.holder, since: res.since }))
+        wasOther = true
+      }
+    }
+    void tick()
+    const iv = setInterval(tick, LOCK_REFRESH_MS)
+    return () => {
+      alive = false
+      clearInterval(iv)
+      pendingUnlock.set(postId, setTimeout(() => {
+        pendingUnlock.delete(postId)
+        void adminUnlockDiocesePost(postId).catch(() => {})
+      }, 1500))
+    }
+  }, [postId])
+
+  const takeOver = async () => {
+    if (!postId) return
+    const res = await adminLockDiocesePost(postId, true)
+    if (!res.ok) return
+    setLock({ state: 'mine' })
+    onFreedRef.current()
+  }
+  return { lock, takeOver }
 }
 
 /** Editor článku webu diecézy. */
@@ -29,11 +97,17 @@ export default function DiocesePostEditor({ post, categories }: { post: AdminDio
   const [uploading, setUploading] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const set = <K extends keyof DiocesePostInput>(k: K, v: DiocesePostInput[K]) => setForm((f) => ({ ...f, [k]: v }))
+  const { lock, takeOver } = usePostLock(post?.id, () => router.refresh())
+  // pri strate zámku necháme text označiteľný (skopírovať si ho); uloženie server odmietne
+  const editable = lock.state === 'mine' || lock.state === 'lost'
+  // verzia, z ktorej editor vychádza – server odmietne uloženie, ak ju medzitým niekto zmenil
+  const versionRef = useRef(post?.updated_at ?? null)
 
   const save = (published: boolean) =>
     start(async () => {
-      const res = await adminSaveDiocesePost({ ...form, published })
+      const res = await adminSaveDiocesePost({ ...form, published, expected_updated_at: versionRef.current })
       if (!res.success) return setMsg({ kind: 'error', text: res.error })
+      versionRef.current = res.updated_at
       if (!post) return router.replace(`/admin/web-dieceza/aktuality/${res.id}`)
       setForm((f) => ({ ...f, published }))
       setMsg({ kind: 'success', text: published ? 'Uložené a zverejnené na dcza.sk.' : 'Uložené ako koncept.' })
@@ -67,7 +141,30 @@ export default function DiocesePostEditor({ post, categories }: { post: AdminDio
             <span className={`px-3 py-1.5 rounded-xl text-xs font-black ${form.published ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'}`}>{form.published ? 'Zverejnené' : 'Koncept'}</span>
           </div>
         </div>
+        {lock.state === 'loading' && <Notice kind="info">Overujem, či článok práve neupravuje niekto iný…</Notice>}
+        {lock.state === 'other' && (
+          <div className="flex flex-wrap items-center gap-3 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-sm text-amber-900">
+            <Lock size={18} className="shrink-0 text-amber-600" />
+            <p className="flex-1 min-w-[240px]">
+              Článok práve upravuje <b>{lock.holder}</b>{lock.since ? ` (od ${fmtTime(lock.since)})` : ''}. Môžete si ho len prezerať – na úpravu sa otvorí sám, keď ho uvoľní.
+            </p>
+            <button
+              type="button"
+              onClick={() => confirm(`${lock.holder} môže mať neuložené zmeny. Ak prevezmete úpravu, jeho uloženie sa odmietne. Prevziať?`) && void takeOver()}
+              className={btnSecondary}
+            >
+              Prevziať úpravu
+            </button>
+          </div>
+        )}
+        {lock.state === 'lost' && (
+          <Notice kind="error">
+            Úpravu článku prevzal(a) {lock.holder}. Vaše zmeny sa už nedajú uložiť – ak ste niečo písali, skopírujte si text a obnovte stránku.
+          </Notice>
+        )}
         {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
+
+        <div inert={!editable} className={`space-y-5 ${editable ? '' : 'opacity-60'}`}>
 
         <Field label="Nadpis">
           <input value={form.title} onChange={(e) => set('title', e.target.value)} className={inputCls} maxLength={300} />
@@ -166,6 +263,7 @@ export default function DiocesePostEditor({ post, categories }: { post: AdminDio
               <Trash2 size={14} /> Zmazať
             </button>
           )}
+        </div>
         </div>
       </div>
     </div>

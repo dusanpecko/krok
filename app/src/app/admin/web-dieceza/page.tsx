@@ -1,6 +1,15 @@
 import { redirect } from 'next/navigation'
+import { getSessionUser, getUserAccess } from '@/lib/auth'
+import { hasAnyDiocesePermission } from '@/lib/diocese/permissions'
+import DioceseDashboardView from './DioceseDashboardView'
 
-/** Web diecézy – zatiaľ len časopis; ďalšie sekcie pribudnú pri prechádzaní webu (§ 20, D3). */
-export default function DioceseWebAdmin() {
-  redirect('/admin/web-dieceza/aktuality')
+export const dynamic = 'force-dynamic'
+
+/** Web diecézy → Prehľad (dashboard webu dcza.sk). */
+export default async function DioceseWebAdmin() {
+  const user = await getSessionUser()
+  if (!user) redirect('/prihlasenie?redirect=/admin/web-dieceza')
+  const access = await getUserAccess(user.id)
+  if (!hasAnyDiocesePermission(access.isAdmin, access.permissions)) redirect('/admin')
+  return <DioceseDashboardView user={user} access={access} />
 }

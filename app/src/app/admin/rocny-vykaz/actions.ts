@@ -8,6 +8,7 @@ import { sendTemplateEmail } from '@/lib/email/send'
 import { siteBaseUrl } from '@/lib/site-server'
 import { QUESTIONS, REPORT_TITLE, answerText, diffAnswers, missingQuestions, sanitizeAnswers, type Answers } from '@/lib/annual-report/questions'
 import { STATUS_TEXT, formatDateTime, formatDay, reportHref, type Report, type ReportLogEntry, type ReportStatus, type Round } from '@/lib/annual-report/types'
+import { notifyParish } from '@/lib/annual-report/notify'
 import { getPreviousReport, getReport, getReportById, getReportLog, listVisibleRounds, reportUserName, writeReport, writeReportLog } from '@/lib/annual-report/server'
 
 /** Ročný výkaz farností – kontrola, overenie, odomknutie a export (biskupský úrad). */
@@ -157,12 +158,13 @@ async function forReview(reportId: string, version: number) {
   const { user, db, rounds } = await requireReports()
   const report = await getReportById(db, reportId)
   if (!report || !rounds.some((r) => r.year === report.year)) throw new ForbiddenError()
-  return { user, db, report, fresh: report.version === version, name: await reportUserName(db, user) }
+  const round = rounds.find((r) => r.year === report.year)!
+  return { user, db, report, round, fresh: report.version === version, name: await reportUserName(db, user) }
 }
 
 /** Overiť a prijať → výkaz sa farárovi zamkne. */
 export async function verifyReport(reportId: string, version: number): Promise<Result> {
-  const { user, db, report, fresh, name } = await forReview(reportId, version)
+  const { user, db, report, round, fresh, name } = await forReview(reportId, version)
   if (!fresh) return { success: false, error: CONFLICT }
   if (report.status !== 'submitted') return { success: false, error: 'Prijať sa dá len odoslaný výkaz.' }
   const saved = await writeReport(db, { parishId: report.parish_id, year: report.year }, report, {
@@ -170,13 +172,14 @@ export async function verifyReport(reportId: string, version: number): Promise<R
   })
   if (!saved) return { success: false, error: CONFLICT }
   await writeReportLog(db, report.id, user.id, name, 'verify')
+  await notifyParish(db, round, report, 'annual_report_verified')
   refresh()
   return { success: true }
 }
 
 /** Vrátiť na opravu (odoslaný výkaz) alebo odomknúť (prijatý výkaz, aj na žiadosť farára). */
 export async function returnReport(reportId: string, version: number, noteInput: string): Promise<Result> {
-  const { user, db, report, fresh, name } = await forReview(reportId, version)
+  const { user, db, report, round, fresh, name } = await forReview(reportId, version)
   if (!fresh) return { success: false, error: CONFLICT }
   const unlock = report.status === 'verified'
   if (!unlock && report.status !== 'submitted') return { success: false, error: 'Vrátiť sa dá len odoslaný alebo prijatý výkaz.' }
@@ -187,13 +190,14 @@ export async function returnReport(reportId: string, version: number, noteInput:
   })
   if (!saved) return { success: false, error: CONFLICT }
   await writeReportLog(db, report.id, user.id, name, unlock ? 'unlock' : 'return', { note })
+  await notifyParish(db, round, report, unlock ? 'annual_report_unlocked' : 'annual_report_returned', note)
   refresh()
   return { success: true }
 }
 
 /** Zamietnuť žiadosť o odomknutie – výkaz ostáva prijatý; dôvod farár vidí v histórii. */
 export async function rejectUnlock(reportId: string, version: number, noteInput: string): Promise<Result> {
-  const { user, db, report, fresh, name } = await forReview(reportId, version)
+  const { user, db, report, round, fresh, name } = await forReview(reportId, version)
   if (!fresh) return { success: false, error: CONFLICT }
   if (report.status !== 'verified' || !report.unlock_requested_at) return { success: false, error: 'Žiadosť o odomknutie už neexistuje.' }
   const note = String(noteInput ?? '').trim().slice(0, 1000)
@@ -201,6 +205,7 @@ export async function rejectUnlock(reportId: string, version: number, noteInput:
   const saved = await writeReport(db, { parishId: report.parish_id, year: report.year }, report, { unlock_requested_at: null, unlock_reason: null })
   if (!saved) return { success: false, error: CONFLICT }
   await writeReportLog(db, report.id, user.id, name, 'unlock_reject', { note })
+  await notifyParish(db, round, report, 'annual_report_unlock_rejected', note)
   refresh()
   return { success: true }
 }
@@ -219,6 +224,7 @@ export async function adminSaveReport(parishId: string, year: number, version: n
   const delivered = isDelivered(report)
   const saved = await writeReport(db, { parishId, year }, report, {
     answers,
+    submitted_answers: answers,
     ...(delivered ? {} : { status: 'submitted', submitted_at: new Date().toISOString(), submitted_by: user.id, submitted_name: `${name} (biskupský úrad)`, review_note: null }),
   })
   if (!saved) return { success: false, error: CONFLICT }
@@ -250,11 +256,14 @@ export async function openRound(year: number): Promise<Result> {
   return delError ? { success: false, error: 'Ročník je otvorený, ale skúšobné výkazy sa nepodarilo zmazať.' } : { success: true }
 }
 
-export async function updateRound(year: number, input: { deadline: string; closed: boolean }): Promise<Result> {
+export async function updateRound(year: number, input: { deadline: string; closed: boolean; notifyEmails: string }): Promise<Result> {
   const { db, round } = await requireReports(year)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.deadline) || Number.isNaN(Date.parse(input.deadline))) return { success: false, error: 'Neplatný termín.' }
+  const notify_emails = [...new Set(String(input.notifyEmails ?? '').toLowerCase().split(/[\s,;]+/).filter(Boolean))]
+  const invalid = notify_emails.find((e) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+  if (invalid) return { success: false, error: `Neplatný e-mail: ${invalid}` }
   const status = round.status === 'preview' ? 'preview' : input.closed ? 'closed' : 'open'
-  const { error } = await db.from('annual_report_rounds').update({ deadline: input.deadline, status }).eq('year', year).eq('status', round.status)
+  const { error } = await db.from('annual_report_rounds').update({ deadline: input.deadline, status, notify_emails }).eq('year', year).eq('status', round.status)
   if (error) return { success: false, error: 'Uloženie zlyhalo.' }
   refresh()
   return { success: true }
@@ -267,7 +276,7 @@ export async function createNextRound(): Promise<Result<{ year: number }>> {
   const year = latest.year + 1
   if (year > new Date().getFullYear()) return { success: false, error: `Ročník ${year} sa dá založiť až v roku ${year}.` }
   const preview_users = [...new Set([user.id, ...latest.preview_users])]
-  const { error } = await db.from('annual_report_rounds').insert({ year, deadline: `${year + 1}-01-15`, status: 'preview', preview_users })
+  const { error } = await db.from('annual_report_rounds').insert({ year, deadline: `${year + 1}-01-15`, status: 'preview', preview_users, notify_emails: latest.notify_emails })
   if (error) return { success: false, error: 'Ročník sa nepodarilo založiť.' }
   refresh()
   return { success: true, year }

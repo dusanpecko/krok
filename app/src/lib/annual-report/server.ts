@@ -14,13 +14,13 @@ export interface ReportParish {
 }
 
 const REPORT_COLS =
-  'id, year, parish_id, status, answers, original, source, version, submitted_at, submitted_name, verified_at, verified_name, review_note, unlock_requested_at, unlock_reason, updated_at'
+  'id, year, parish_id, status, answers, submitted_answers, submitted_by, original, source, version, submitted_at, submitted_name, verified_at, verified_name, review_note, unlock_requested_at, unlock_reason, updated_at'
 
 export const roundVisible = (r: Round, userId: string) => r.status !== 'preview' || r.preview_users.includes(userId)
 
 /** Ročníky, ktoré používateľ smie vidieť, od najnovšieho. Bez migrácie 081 → prázdny zoznam. */
 export async function listVisibleRounds(db: SupabaseClient, userId: string): Promise<Round[]> {
-  const { data } = await db.from('annual_report_rounds').select('year, deadline, status, preview_users').order('year', { ascending: false })
+  const { data } = await db.from('annual_report_rounds').select('year, deadline, status, preview_users, notify_emails').order('year', { ascending: false })
   return ((data ?? []) as Round[]).filter((r) => roundVisible(r, userId))
 }
 

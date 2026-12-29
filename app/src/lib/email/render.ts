@@ -86,6 +86,17 @@ export const EMAIL_VARIABLE_HELP: Record<string, string> = {
   parishes_removed: 'Farnosti, ku ktorým prístup zanikol – blok sa zobrazí, len ak nejaké sú',
   role_label: 'Rola v správe farnosti (správca farnosti / editor stránky farnosti)',
   login_url: 'Odkaz na prihlásenie',
+  year: 'Rok výkazu',
+  deadline: 'Termín odovzdania',
+  form_url: 'Odkaz na výkaz v kňazskej zóne',
+  review_url: 'Odkaz na výkaz v administrácii',
+  note: 'Poznámka úradu alebo dôvod žiadosti farára',
+  submitted_at: 'Dátum a čas odoslania',
+  submitted_by: 'Kto výkaz odoslal',
+  changes_html: 'Zoznam zmien vo výkaze – vložte ako {{{changes_html}}}',
+  corrected: 'Blok len pri odoslaní opravy',
+  has_changes: 'Blok len ak sa údaje zmenili',
+  unchanged: 'Blok len ak sa údaje nezmenili',
 }
 
 /** Ukážkové hodnoty pre náhľad a testovací e-mail. */
@@ -125,9 +136,19 @@ export const SAMPLE_EMAIL_VARIABLES: EmailVariables = {
   parishes_removed: 'Farnosť Nesluša',
   role_label: 'správca farnosti',
   login_url: 'https://www.dcza.sk/prihlasenie?redirect=%2Fmoja-farnost',
+  year: '2026',
+  deadline: '15. januára 2027',
+  form_url: 'https://www.dcza.sk/knazska-zona/vykaz',
+  review_url: 'https://www.dcza.sk/admin/rocny-vykaz',
+  note: 'Skontrolujte, prosím, počet kostolov.',
+  submitted_at: '5. 1. 2027 14:32',
+  submitted_by: 'Mgr. Ján Vzorový',
+  changes_html: '<ul><li>Počet kostolov: 22 → <strong>2</strong></li></ul>',
+  corrected: false,
+  has_changes: true,
 }
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

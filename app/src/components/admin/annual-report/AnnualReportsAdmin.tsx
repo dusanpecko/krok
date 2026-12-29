@@ -40,6 +40,7 @@ export default function AnnualReportsAdmin({ data }: { data: ReportsOverview }) 
   const [filter, setFilter] = useState<Filter>(check.length ? 'check' : 'all')
   const [search, setSearch] = useState('')
   const [deadline, setDeadline] = useState(round.deadline)
+  const [notifyEmails, setNotifyEmails] = useState(round.notify_emails.join(', '))
   const [closed, setClosed] = useState(round.status === 'closed')
   const [msg, setMsg] = useState<Msg>(null)
   const [pending, start] = useTransition()
@@ -209,12 +210,15 @@ export default function AnnualReportsAdmin({ data }: { data: ReportsOverview }) 
           <Field label="Termín odovzdania">
             <input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} className={inputCls} />
           </Field>
+          <Field label="Upozornenia pre úrad" hint="E-maily oddelené čiarkou: nové a opravené výkazy, žiadosti o odomknutie." className="flex-1 min-w-[280px]">
+            <input type="text" value={notifyEmails} onChange={(e) => setNotifyEmails(e.target.value)} className={inputCls} />
+          </Field>
           {round.status !== 'preview' && (
             <label className="flex items-center gap-2 text-sm font-bold text-gray-700 py-3">
               <input type="checkbox" checked={closed} onChange={(e) => setClosed(e.target.checked)} className={checkboxCls} /> Ročník je uzavretý (farnosti už nemôžu odosielať)
             </label>
           )}
-          <button type="button" disabled={pending} onClick={() => run(() => updateRound(round.year, { deadline, closed }), 'Nastavenie je uložené.')} className={btnSecondary}>
+          <button type="button" disabled={pending} onClick={() => run(() => updateRound(round.year, { deadline, closed, notifyEmails }), 'Nastavenie je uložené.')} className={btnSecondary}>
             <Save size={14} /> Uložiť
           </button>
           {round.year === years[0] && round.status !== 'preview' && (

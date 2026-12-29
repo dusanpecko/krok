@@ -8,6 +8,8 @@ export interface Round {
   deadline: string
   status: RoundStatus
   preview_users: string[]
+  /** kam chodia upozornenia pre úrad (082) */
+  notify_emails: string[]
 }
 
 export interface Report {
@@ -16,6 +18,9 @@ export interface Report {
   parish_id: string
   status: ReportStatus
   answers: Answers
+  /** naposledy odoslaná verzia – porovnanie pri oprave (082) */
+  submitted_answers: Answers | null
+  submitted_by: string | null
   original: Record<string, string> | null
   source: 'web' | 'import'
   version: number
@@ -65,4 +70,5 @@ export const formatDay = (date: string) => new Date(`${date}T12:00:00Z`).toLocal
 /** Dnešný dátum na Slovensku (YYYY-MM-DD). */
 export const todaySk = () => new Date().toLocaleDateString('sv-SE', { timeZone: ZONE })
 
+export const reviewHref = (parishId: string, year: number) => `/admin/rocny-vykaz/${parishId}/${year}`
 export const reportHref = (parishId: string, year: number) => `/knazska-zona/vykaz/${parishId}/${year}`

@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { requireAuth } from '@/lib/auth'
 import { serviceDb } from '@/lib/parishes/access'
 import { diffAnswers, missingQuestions, sanitizeAnswers } from '@/lib/annual-report/questions'
+import { notifyCorrected, notifySubmitted, notifyUnlockRequest } from '@/lib/annual-report/notify'
 import { canEdit, getMyReport, reportUserName, writeReport, writeReportLog } from '@/lib/annual-report/server'
 
 /** Ročný výkaz – akcie farára / administrátora farnosti (kňazská zóna). */
@@ -44,6 +45,7 @@ export async function submitReport(parishId: string, year: number, input: unknow
   const name = await reportUserName(db, user)
   const saved = await writeReport(db, { parishId, year }, report, {
     answers,
+    submitted_answers: answers,
     status: 'submitted',
     submitted_at: new Date().toISOString(),
     submitted_by: user.id,
@@ -52,7 +54,10 @@ export async function submitReport(parishId: string, year: number, input: unknow
   })
   if (!saved) return { success: false, error: CONFLICT }
   const again = !!report?.submitted_at
-  await writeReportLog(db, saved.id, user.id, name, again ? 'resubmit' : 'submit', { changes: report?.status === 'submitted' ? diffAnswers(report.answers, answers) : null })
+  const before = report?.submitted_answers ?? (report?.status === 'submitted' ? report.answers : null)
+  const changes = again && before ? diffAnswers(before, answers) : null
+  await writeReportLog(db, saved.id, user.id, name, again ? 'resubmit' : 'submit', { changes })
+  await (again ? notifyCorrected(item, saved, user.email, changes) : notifySubmitted(item, saved, user.email))
   revalidatePath('/knazska-zona', 'layout')
   return { success: true }
 }
@@ -67,7 +72,9 @@ export async function requestReportUnlock(parishId: string, year: number, reason
   if (item.report.unlock_requested_at) return { success: false, error: 'Žiadosť už bola odoslaná.' }
   const saved = await writeReport(db, { parishId, year }, item.report, { unlock_requested_at: new Date().toISOString(), unlock_reason: text })
   if (!saved) return { success: false, error: CONFLICT }
-  await writeReportLog(db, saved.id, user.id, await reportUserName(db, user), 'unlock_request', { note: text })
+  const name = await reportUserName(db, user)
+  await writeReportLog(db, saved.id, user.id, name, 'unlock_request', { note: text })
+  await notifyUnlockRequest(item, name, text)
   revalidatePath('/knazska-zona', 'layout')
   return { success: true }
 }
